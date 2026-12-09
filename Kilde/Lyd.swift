@@ -54,6 +54,19 @@ enum Lydenheter {
     return status == noErr && enhet != kAudioObjectUnknown ? enhet : nil
   }
 
+  /// Enheten systemet tar opp fra, når den faktisk har en inngang. Nil når Macen ikke har noen mikrofon.
+  static func standardInngangID() -> AudioDeviceID? {
+    var adr = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    var id = AudioDeviceID(kAudioObjectUnknown)
+    var storrelse = UInt32(MemoryLayout<AudioDeviceID>.size)
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &adr, 0, nil, &storrelse, &id) == noErr,
+      id != kAudioObjectUnknown, harInngang(id)
+    else { return nil }
+    return id
+  }
+
   static func standardInngang() -> Lydenhet? {
     var adr = AudioObjectPropertyAddress(
       mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal,
@@ -66,7 +79,7 @@ enum Lydenheter {
     return innganger().first { $0.uid == uid }
   }
 
-  private static func harInngang(_ id: AudioDeviceID) -> Bool {
+  static func harInngang(_ id: AudioDeviceID) -> Bool {
     var adr = AudioObjectPropertyAddress(
       mSelector: kAudioDevicePropertyStreams, mScope: kAudioDevicePropertyScopeInput,
       mElement: kAudioObjectPropertyElementMain)
@@ -97,7 +110,7 @@ enum Opptaksfeil: Error, LocalizedError {
 
   var errorDescription: String? {
     switch self {
-    case .ingenMikrofon: return t("Fant ingen mikrofon.")
+    case .ingenMikrofon: return t("Fant ingen mikrofon. Koble til en mikrofon eller AirPods.")
     case .kunneIkkeStarte(let s): return t("Kunne ikke starte opptaket: \(s)")
     }
   }
@@ -157,19 +170,30 @@ final class Opptaker: @unchecked Sendable {
       try startTest(lyd)
       return
     }
+    // Finn mikrofonen før lydmotoren røres. Har Macen ingen inngang (en Mac mini uten mikrofon),
+    // kan AVAudioEngine likevel melde et format som ser gyldig ut, og så kaste et
+    // Objective-C-unntak ved oppstart som stopper hele appen. Den valgte mikrofonen brukes når
+    // den finnes, ellers systemets.
+    let valgt = enhetUID.isEmpty ? nil : Lydenheter.id(forUID: enhetUID).flatMap { Lydenheter.harInngang($0) ? $0 : nil }
+    if !enhetUID.isEmpty, valgt == nil { logg("Den valgte mikrofonen er ikke koblet til — bruker systemets") }
+    guard let enhetID = valgt ?? Lydenheter.standardInngangID() else { throw Opptaksfeil.ingenMikrofon }
+
     let m = AVAudioEngine()
     let inn = m.inputNode
 
-    if !enhetUID.isEmpty, let id = Lydenheter.id(forUID: enhetUID), let enhet = inn.audioUnit {
-      var d = id
+    if let enhet = inn.audioUnit {
+      var d = enhetID
       let status = AudioUnitSetProperty(
         enhet, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &d, UInt32(MemoryLayout<AudioDeviceID>.size))
       if status != noErr { logg("Kunne ikke velge mikrofon (\(status)) — bruker systemets") }
     }
 
     let format = inn.outputFormat(forBus: 0)
+    let maskinvare = inn.inputFormat(forBus: 0)
     let motorTid = Date().timeIntervalSince(t0)
-    guard format.sampleRate > 0, format.channelCount > 0 else { throw Opptaksfeil.ingenMikrofon }
+    guard format.sampleRate > 0, format.channelCount > 0, maskinvare.sampleRate > 0, maskinvare.channelCount > 0 else {
+      throw Opptaksfeil.ingenMikrofon
+    }
 
     las.lock()
     prover.removeAll(keepingCapacity: true)

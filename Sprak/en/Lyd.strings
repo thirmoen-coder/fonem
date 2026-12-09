@@ -1,5 +1,5 @@
 /* Lyd.swift */
 
 /* Feil når opptaket ikke starter (vises i kortet «Fikk ikke startet mikrofonen») */
-"Fant ingen mikrofon." = "No microphone found.";
+"Fant ingen mikrofon. Koble til en mikrofon eller AirPods." = "No microphone found. Connect a microphone or AirPods.";
 "Kunne ikke starte opptaket: {1}" = "Couldn’t start recording: {1}";
