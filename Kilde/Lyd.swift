@@ -106,6 +106,7 @@ enum Opptaksfeil: Error, LocalizedError {
 final class Opptaker: @unchecked Sendable {
   private var motor: AVAudioEngine?
   private var konverter: AVAudioConverter?
+  private var endring: NSObjectProtocol?
   private let las = NSLock()
   private var prover: [Float] = []
   private var nivaa: Float = 0
@@ -169,16 +170,19 @@ final class Opptaker: @unchecked Sendable {
     let format = inn.outputFormat(forBus: 0)
     let motorTid = Date().timeIntervalSince(t0)
     guard format.sampleRate > 0, format.channelCount > 0 else { throw Opptaksfeil.ingenMikrofon }
-    guard let k = AVAudioConverter(from: format, to: ut) else { throw Opptaksfeil.kunneIkkeStarte(t("ukjent lydformat")) }
 
     las.lock()
     prover.removeAll(keepingCapacity: true)
     prover.reserveCapacity(Talemotor.rate * 60)
     nivaa = 0
-    konverter = k
+    konverter = nil
     las.unlock()
 
-    inn.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+    // Uten fast format velger lydmotoren formatet til enheten selv. Et fast format som ikke stemmer
+    // med maskinvaren (AirPods og USB-mikrofoner bytter ofte format idet opptaket starter) får
+    // AVAudioEngine til å kaste et Objective-C-unntak som stopper hele appen. Omformeren lages
+    // i taImot ut fra bufferne som faktisk kommer.
+    inn.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
       self?.taImot(buffer)
     }
     m.prepare()
@@ -186,7 +190,13 @@ final class Opptaker: @unchecked Sendable {
       inn.removeTap(onBus: 0)
       throw Opptaksfeil.kunneIkkeStarte(error.localizedDescription)
     }
+    // Bytter lydenheten under opptaket, stopper motoren. Start den igjen så opptaket fortsetter.
+    let vakt = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: m, queue: nil) { [weak m] _ in
+      guard let m, !m.isRunning else { return }
+      do { try m.start() } catch { logg("Kunne ikke starte opptaket igjen etter enhetsbytte: \(error.localizedDescription)") }
+    }
     las.lock()
+    endring = vakt
     motor = m
     aktiv = true
     oppstart.motor = motorTid
@@ -200,11 +210,14 @@ final class Opptaker: @unchecked Sendable {
     las.lock()
     let m = motor
     let t = testkilde
+    let vakt = endring
     motor = nil
     testkilde = nil
+    endring = nil
     aktiv = false
     las.unlock()
     t?.cancel()
+    if let vakt { NotificationCenter.default.removeObserver(vakt) }
     if let m {
       m.inputNode.removeTap(onBus: 0)
       m.stop()
@@ -272,10 +285,19 @@ final class Opptaker: @unchecked Sendable {
 
   // Kalles på lydtråden.
   private func taImot(_ buffer: AVAudioPCMBuffer) {
+    guard buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return }
     las.lock()
-    let k = konverter
+    var k = konverter
     las.unlock()
-    guard let k, buffer.frameLength > 0 else { return }
+    // Første buffer, eller enheten har byttet format: lag en omformer som passer.
+    if k == nil || k?.inputFormat != buffer.format {
+      guard let ny = AVAudioConverter(from: buffer.format, to: ut) else { return }
+      las.lock()
+      konverter = ny
+      las.unlock()
+      k = ny
+    }
+    guard let k else { return }
 
     let forhold = ut.sampleRate / buffer.format.sampleRate
     let kapasitet = AVAudioFrameCount(Double(buffer.frameLength) * forhold) + 32

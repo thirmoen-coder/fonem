@@ -3,4 +3,3 @@
 /* Feil når opptaket ikke starter (vises i kortet «Fikk ikke startet mikrofonen») */
 "Fant ingen mikrofon." = "No microphone found.";
 "Kunne ikke starte opptaket: {1}" = "Couldn’t start recording: {1}";
-"ukjent lydformat" = "unknown audio format";

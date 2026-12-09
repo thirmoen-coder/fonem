@@ -34,7 +34,7 @@ cd "${0:A:h}"
 
 NAVN="Fonem"
 BUNT="app.fonem.Fonem"
-VERSJON="1.0"
+VERSJON="1.0.1"
 BYGGNR="$(date +%Y%m%d%H%M)"
 MIN_MACOS="26.0"
 UT="bygg"
