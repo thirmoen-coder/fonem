@@ -13,6 +13,25 @@ Website: https://fonem.app
 - About 1 GB of free space for the speech model
 - Xcode Command Line Tools (the full Xcode app is not needed)
 
+## Install
+
+Open Terminal (⌘ Space, type Terminal, press Return), paste this line and
+press Return:
+
+```sh
+curl -fsSL https://fonem.app/install.sh | zsh
+```
+
+It downloads the latest [release](https://github.com/thirmoen-coder/fonem/releases/latest),
+checks its checksum and signature, puts Fonem in Applications and opens it.
+Fonem then walks you through microphone and Accessibility access and downloads
+the speech model once. Paste the same line again to update. You can read what
+the line does in [install.sh](install.sh).
+
+Fonem is not yet notarized by Apple. Installed this way, macOS opens it without
+a warning. A Fonem.zip downloaded in a browser would get the "could not verify"
+warning instead.
+
 ## Install from source
 
 1. Install the Command Line Tools if you do not have them. macOS shows a small
