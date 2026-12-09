@@ -1,0 +1,1018 @@
+import AVFoundation
+import AppKit
+
+// ============================================================
+//  Dictation from key press to pasted text.
+//
+//    hold the hotkey              → speak → release → the text is pasted
+//    double-press / + space       → hands-free: press again to paste
+//    esc                          → cancel (can be undone)
+//
+//  While you speak, finished chunks are sent to the speech model at
+//  your pauses. When you release, only the last chunk is left —
+//  which is why long dictations also come quickly.
+// ============================================================
+
+/// The message shown above the pill.
+struct Card: Equatable {
+  enum Kind { case info, failure, hint }
+  var id = UUID().uuidString
+  var kind: Kind = .info
+  var heading: String
+  var text: String = ""
+  var button: String? = nil
+  var handling: String? = nil     // what the button does (interpreted in Dictation.perform)
+  var seconds: Double = 5
+}
+
+final class Dictation {
+  static let shared = Dictation()
+
+  enum Phase: String { case idle = "hvile", recording = "tar-opp", handsFree = "handsfri", processing = "behandler" }
+
+  private(set) var phase: Phase = .idle
+  private(set) var commandMode = false
+  let recorder = Recorder()
+  let hotkey = Hotkey()
+
+  /// The phase changed (the overlay, menu bar and window follow along).
+  var onChanged: (() -> Void)?
+  /// A dictation is finished and saved.
+  var onFinish: ((HistoryEntry) -> Void)?
+  /// Show a message above the pill.
+  var onCard: ((Card?) -> Void)?
+  /// Events from «velg egen hurtigtast» (choose your own hotkey).
+  var onCapture: ((Hotkey.Event) -> Void)?
+  /// Open the main window (on a specific page).
+  var onOpen: ((String) -> Void)?
+  /// For tests: the text is delivered here instead of being pasted (the clipboard is not touched).
+  var testOutput: ((String) -> Void)?
+  /// For tests: how many times another key came while the hotkey was held.
+  private(set) var interruptedCount = 0
+
+  /// For tests: text is only pasted when this answers yes (otherwise pasting is skipped).
+  var pasteOnlyWhen: (() -> Bool)?
+
+  /// For tests: a key event injected directly, as if it came from the hotkey.
+  func testEvent(_ h: Hotkey.Event) { receive(h) }
+
+  /// For tests: the keyboard listener is off, so the test never reacts to what the user actually presses.
+  var listeningDisabled = false {
+    didSet { if listeningDisabled { hotkey.halt() } }
+  }
+
+  private var session: Session?
+  private let audioQueue = DispatchQueue(label: "app.fonem.lyd", qos: .userInitiated)
+  private var ticker: Timer?
+  private var tapWait: DispatchWorkItem?
+  private var slowNotice: DispatchWorkItem?
+  private var cancelled: (audio: [Float], handsFree: Bool)?
+  private var lastText = ""
+  private var bluetoothWarnedAt: Date?
+  private var accessWatcher: Timer?
+
+  static let rate = SpeechEngine.rate
+  private static let maxSeconds = 20.0 * 60
+  private static let warningSeconds = 19.0 * 60
+
+  private init() {
+    hotkey.onEvent = { [weak self] h in self?.receive(h) }
+  }
+
+  // MARK: Startup
+
+  func start() {
+    let i = Store.settings.value
+    applySettings(i)
+    if let initial = Store.history.value.first { lastText = initial.text }
+    if !listeningDisabled { hotkey.start() }
+    // Accessibility can be granted (or revoked) while the app is running.
+    accessWatcher = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+      guard let self, !self.listeningDisabled else { return }
+      if AXIsProcessTrusted() {
+        if !self.hotkey.isRunning { self.hotkey.start() }
+      } else if self.hotkey.isRunning {
+        self.hotkey.halt()
+        // Without the listener, no release event ever arrives: end a recording that is being held.
+        if self.phase == .recording, self.session?.handsFree == false { self.halt() }
+      }
+    }
+    if Permissions.hasMicrophone, let m = ModelCatalog.find(i.model), ModelCatalog.isInstalled(m) {
+      let support = LanguageBlend.support(for: i)
+      SpeechEngine.shared.warmUp(i.model, support: support)
+      if support != nil { LanguageBlend.warmUp() }
+    }
+    if i.cleanup == .smart { LanguageModel.warmUp() }
+    DispatchQueue.global(qos: .utility).async { Self.pruneRecordings() }
+  }
+
+  func applySettings(_ i: Settings) {
+    hotkey.store(i)
+    FnKeyGuard.apply(i)
+    SoundEffects.shared.isOn = i.sounds
+    SoundEffects.shared.strength = Float(i.volume)
+    SpeechEngine.shared.setUnloadDelay(afterMinutes: i.releaseModelAfterMin)
+  }
+
+  var hotkeyRunning: Bool { hotkey.isRunning }
+
+  // MARK: Events from the keyboard
+
+  private func receive(_ h: Hotkey.Event) {
+    let i = Store.settings.value
+    switch h {
+    case .down(let command):
+      switch phase {
+      case .idle:
+        start(handsFree: false, command: command && i.commandMode)
+      case .recording:
+        // A second press right after a short press: hands-free.
+        if tapWait != nil, let session {
+          tapWait?.cancel()
+          tapWait = nil
+          lockHandsFree(session)
+        }
+      case .handsFree:
+        guard let session else { return }
+        if Date().timeIntervalSince(session.handsFreeSince ?? session.started) < 0.5 { cancel(silent: true) } else { halt() }
+      case .processing:
+        break
+      }
+
+    case .up:
+      guard phase == .recording, let session, !session.handsFree, tapWait == nil else { return }
+      if Date().timeIntervalSince(session.started) < 0.5 {
+        // A short press. Wait half a second for another press before rejecting it.
+        let pending = DispatchWorkItem { [weak self] in
+          guard let self, self.session === session, self.tapWait != nil else { return }
+          self.tapWait = nil
+          self.cancel(silent: true)
+          let keyStroke = Hotkey.shortcutLabel(Store.settings.value)
+          self.showCard(Card(kind: .hint, heading: t("Hold inne \(keyStroke) mens du snakker"), text: t("Dobbelttrykk for å diktere uten å holde."), seconds: 3.5))
+        }
+        tapWait = pending
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: pending)
+      } else {
+        halt()
+      }
+
+    case .command:
+      guard phase == .recording, let session, !session.handsFree else { return }
+      if i.commandMode, Date().timeIntervalSince(session.started) < 1.2 {
+        session.command = true
+        commandMode = true
+        onChanged?()
+      } else if Date().timeIntervalSince(session.started) < 1.0 {
+        cancel(silent: true)
+      }
+
+    case .interrupted:
+      interruptedCount += 1
+      // Another key right after the hotkey: it was an ordinary shortcut, not dictation.
+      guard phase == .recording, let session, !session.handsFree, Date().timeIntervalSince(session.started) < 1.0 else { return }
+      cancel(silent: true)
+
+    case .handsFree:
+      guard phase == .recording, let session, !session.handsFree else { return }
+      tapWait?.cancel()
+      tapWait = nil
+      lockHandsFree(session)
+
+    case .esc:
+      if phase != .idle { cancel(silent: false) }
+
+    case .pasteLast:
+      pasteLastDictation()
+
+    case .copyLast:
+      guard !lastText.isEmpty else { return }
+      Paster.copy(lastText)
+      showCard(Card(heading: t("Kopiert"), text: t("Siste diktering ligger på utklippstavla."), seconds: 2.2))
+
+    case .notepad:
+      Notepad.shared.toggle()
+
+    case .polish:
+      polish()
+
+    case .captured, .captureCancelled:
+      onCapture?(h)
+    }
+  }
+
+  /// Click on the pill: start hands-free, or paste when it is already running.
+  func toggleHandsFree() {
+    switch phase {
+    case .idle: start(handsFree: true, command: false)
+    case .handsFree, .recording: halt()
+    case .processing: break
+    }
+  }
+
+  func cancelFromPill() {
+    if phase != .idle { cancel(silent: false) }
+  }
+
+  // MARK: Start
+
+  private func start(handsFree: Bool, command: Bool) {
+    // On a locked screen nothing is recorded and nothing is pasted.
+    if recorder.testAudio == nil, Permissions.isScreenLocked { return }
+    let i = Store.settings.value
+    guard Permissions.hasMicrophone || recorder.testAudio != nil else {
+      if Permissions.microphone == "ikke-spurt" {
+        Permissions.requestMicrophone { _ in }
+      } else {
+        SoundEffects.shared.play(.failure)
+        showCard(Card(kind: .failure, heading: t("Fonem har ikke tilgang til mikrofonen"), text: t("Slå den på i Systeminnstillinger."), button: t("Åpne"), handling: "apne-mikrofon", seconds: 7))
+      }
+      return
+    }
+    guard let m = ModelCatalog.find(i.model), ModelCatalog.isInstalled(m) else {
+      SoundEffects.shared.play(.failure)
+      showCard(Card(kind: .failure, heading: t("Talemodellen er ikke lastet ned"), text: t("Hent den i Fonem før du dikterer."), button: t("Åpne Fonem"), handling: "apne-modell", seconds: 7))
+      return
+    }
+
+    onCard?(nil)
+    cancelled = nil
+    stopMicTest()
+    let new = Session(settings: i)
+    new.handsFree = handsFree
+    new.command = command
+    if handsFree { new.handsFreeSince = Date() }
+    session = new
+    commandMode = command
+    phase = handsFree ? .handsFree : .recording
+    hotkey.setSessionActive(true)
+    onChanged?()
+
+    SpeechEngine.shared.warmUp(i.model, support: LanguageBlend.support(for: i))
+    DispatchQueue.global(qos: .userInitiated).async {
+      let f = Paster.focus()
+      new.setFocus(f)
+    }
+
+    let microphone = i.microphone
+    audioQueue.async { [weak self] in
+      guard let self else { return }
+      do {
+        try self.recorder.start(deviceUID: microphone)
+        DispatchQueue.main.async { self.microphoneStarted(new) }
+      } catch {
+        DispatchQueue.main.async {
+          guard self.session === new else { return }
+          self.returnToIdle()
+          SoundEffects.shared.play(.failure)
+          self.showCard(Card(kind: .failure, heading: t("Fikk ikke startet mikrofonen"), text: error.localizedDescription, button: t("Innstillinger"), handling: "apne-innstillinger", seconds: 7))
+        }
+      }
+    }
+
+    ticker?.invalidate()
+    ticker = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
+    if let ticker { RunLoop.main.add(ticker, forMode: .common) }
+  }
+
+  private func microphoneStarted(_ o: Session) {
+    // (If the dictation was cancelled in the meantime, whoever cancelled it has already queued the stop.)
+    guard session === o, phase == .recording || phase == .handsFree else { return }
+    o.microphoneReady = Date()
+    // The start sound only plays once recording has actually begun, and not for quick shortcuts like fn + arrow.
+    let wait = max(0, 0.16 - Date().timeIntervalSince(o.started))
+    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+      guard let self, self.session === o, self.phase == .recording || self.phase == .handsFree, self.tapWait == nil else { return }
+      SoundEffects.shared.play(o.handsFree ? .locked : .start)
+      o.startSoundPlayed = true
+      if o.settings.muteMedia {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+          guard self.session === o, self.phase == .recording || self.phase == .handsFree else { return }
+          SystemAudio.mute()
+        }
+      }
+    }
+    // Wireless headphones switch to phone quality when the microphone is in use.
+    let selected = o.settings.microphone
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      let unit = selected.isEmpty ? AudioDevices.defaultInput() : AudioDevices.inputs().first { $0.uid == selected }
+      guard let unit, unit.isBluetooth else { return }
+      DispatchQueue.main.async {
+        guard let self, self.session === o else { return }
+        if let lastTime = self.bluetoothWarnedAt, Date().timeIntervalSince(lastTime) < 6 * 3600 { return }
+        self.bluetoothWarnedAt = Date()
+        self.showCard(Card(kind: .hint, heading: t("Trådløs mikrofon gir dårligere lyd"), text: t("Den innebygde mikrofonen treffer bedre. Bytt i Innstillinger."), seconds: 5))
+      }
+    }
+  }
+
+  private func lockHandsFree(_ o: Session) {
+    o.handsFree = true
+    o.handsFreeSince = Date()
+    phase = .handsFree
+    if o.startSoundPlayed || o.microphoneReady != nil { SoundEffects.shared.play(.locked) }
+    o.startSoundPlayed = true
+    onChanged?()
+  }
+
+  // MARK: While recording
+
+  private func tick() {
+    guard let o = session, phase == .recording || phase == .handsFree else { return }
+    o.highestLevel = max(o.highestLevel, recorder.audioLevel)
+    let n = recorder.total
+    let secs = Double(n) / Double(Self.rate)
+
+    if secs >= Self.maxSeconds {
+      showCard(Card(heading: t("20 minutter er grensen"), text: t("Teksten limes inn nå. Start en ny diktering for å fortsette."), seconds: 6))
+      halt()
+      return
+    }
+    if secs >= Self.warningSeconds, !o.notified {
+      o.notified = true
+      SoundEffects.shared.play(.warning)
+      showCard(Card(kind: .hint, heading: t("Ett minutt igjen"), text: t("En diktering kan vare i 20 minutter."), seconds: 6))
+    }
+
+    // Send a finished chunk on when you pause.
+    if let cut = Self.cutPoint(total: n, cutIndex: o.cutIndex, slice: { self.recorder.slice(from: $0, to: n) }) {
+      enqueueChunk(o, audio: recorder.slice(from: o.cutIndex, to: cut), to: cut)
+    }
+  }
+
+  /// Where a finished chunk can be cut while recording is running, or nil when it is too early.
+  /// After 15 seconds it is cut at the first pause, and no later than 28 seconds
+  /// where it is quietest. `slice` gives the audio from a position up to `total`.
+  static func cutPoint(total n: Int, cutIndex: Int, slice: (Int) -> [Float]) -> Int? {
+    let new = n - cutIndex
+    guard new >= 15 * rate else { return nil }
+    let tail = slice(n - rate * 6 / 10)
+    if AudioLevel.rms(tail[...]) < 0.006 { return n - rate * 3 / 10 }
+    guard new >= 28 * rate else { return nil }
+    let win = slice(n - 4 * rate)
+    return n - 4 * rate + quietestPoint(win)
+  }
+
+  /// The point in the audio where it is quietest (in 0.2-second windows).
+  static func quietestPoint(_ audio: [Float]) -> Int {
+    let win = rate / 5
+    guard audio.count > win * 2 else { return audio.count }
+    var best = audio.count - win
+    var lowest = Float.greatestFiniteMagnitude
+    var i = 0
+    while i + win <= audio.count {
+      let r = AudioLevel.rms(audio[i..<(i + win)])
+      if r < lowest {
+        lowest = r
+        best = i + win / 2
+      }
+      i += win / 2
+    }
+    return best
+  }
+
+  private func enqueueChunk(_ o: Session, audio: [Float], to: Int) {
+    o.cutIndex = to
+    guard !audio.isEmpty else { return }
+    let previous = o.chain
+    o.chain = Task.detached(priority: .userInitiated) {
+      await previous?.value
+      await Self.processChunk(o, audio)
+    }
+  }
+
+  private static func processChunk(_ o: Session, _ audio: [Float]) async {
+    if o.isCancelled { return }
+    let i = o.settings
+    do {
+      let prompt = Prompt.build(dictionary: o.dictionary, previous: o.rawSoFar)
+      let t = try await SpeechEngine.shared.transcribeAsync(
+        audio, model: i.model, language: i.language, prompt: prompt, support: LanguageBlend.support(for: i))
+      if o.isCancelled || !t.hasSpeech { return }
+      let cleaned: String
+      if o.command {
+        cleaned = Cleanup.normalize(t.text)
+      } else {
+        cleaned = await Cleanup.cleanChunk(t.text, o.chunkConfig)
+      }
+      o.append(raw: t.text, cleaned: cleaned)
+    } catch {
+      log("Transcription failed: \(error.localizedDescription)")
+      o.setError(error)
+    }
+  }
+
+  // MARK: Stop and paste
+
+  private func halt() {
+    guard let o = session, phase == .recording || phase == .handsFree else { return }
+    tapWait?.cancel()
+    tapWait = nil
+    ticker?.invalidate()
+    ticker = nil
+    o.highestLevel = max(o.highestLevel, recorder.audioLevel)
+    phase = .processing
+    o.processingStart = Date()
+    onChanged?()
+    SystemAudio.restore()
+
+    audioQueue.async { [weak self] in
+      guard let self else { return }
+      // The microphone delivers audio in chunks of around 0.1 s. Wait until the chunk with the last
+      // syllable has arrived, or the end of the last word gets clipped.
+      Thread.sleep(forTimeInterval: Self.tail)
+      let audio = self.recorder.halt()
+      DispatchQueue.main.async {
+        // The stop sound plays after the microphone is off, so it does not end up in the recording.
+        if o.startSoundPlayed, self.session === o, !o.isCancelled { SoundEffects.shared.play(.halt) }
+        self.recordingFinished(o, audio)
+      }
+    }
+  }
+
+  /// How long the microphone stays on after the key is released.
+  static let tail = 0.15
+
+  private func recordingFinished(_ o: Session, _ audio: [Float]) {
+    guard session === o, !o.isCancelled else { return }
+    o.audio = audio
+    let secs = Double(audio.count) / Double(Self.rate)
+    // Under half a second is not a dictation.
+    if secs < 0.5 {
+      returnToIdle()
+      return
+    }
+    if audio.count > o.cutIndex {
+      enqueueChunk(o, audio: Array(audio[o.cutIndex...]), to: audio.count)
+    }
+    let slowWork = DispatchWorkItem { [weak self] in
+      guard let self, self.session === o, self.phase == .processing else { return }
+      self.showCard(Card(kind: .hint, heading: t("Tar litt lenger tid enn vanlig"), text: t("Teksten kommer straks."), seconds: 6))
+    }
+    slowNotice = slowWork
+    DispatchQueue.main.asyncAfter(deadline: .now() + 9, execute: slowWork)
+
+    let chain = o.chain
+    Task.detached(priority: .userInitiated) {
+      await chain?.value
+      // Long dictations: ask the language model where a new topic starts (it only answers with numbers).
+      var hints: [String: Set<Int>] = [:]
+      if !o.command, !o.isCancelled {
+        let atStart = Paster.focus()
+        var config = CleanupConfig(o.settings, category: atStart.category)
+        if AppCategories.isSingleLine(atStart.bundleID) { config.paragraphs = false }
+        hints = await Cleanup.paragraphHints(Self.joinChunks(o.result.0), config)
+      }
+      // Where the text should go is read at the very end: you may have switched fields while you were speaking.
+      let focus = Paster.focus()
+      let finalHints = hints
+      await MainActor.run { Dictation.shared.finish(o, focus, finalHints) }
+    }
+  }
+
+  private func finish(_ o: Session, _ focus: FocusInfo, _ hints: [String: Set<Int>] = [:]) {
+    guard session === o, !o.isCancelled else { return }
+    slowNotice?.cancel()
+    slowNotice = nil
+    let i = o.settings
+    let (chunks, raw, failure) = o.result
+
+    if chunks.isEmpty, let failure {
+      returnToIdle()
+      SoundEffects.shared.play(.failure)
+      showCard(Card(kind: .failure, heading: t("Fikk ikke gjort om talen til tekst"), text: failure.localizedDescription, seconds: 6))
+      return
+    }
+    var text = Self.joinChunks(chunks)
+    if text.isEmpty {
+      returnToIdle()
+      if o.highestLevel < 0.06 {
+        showCard(Card(kind: .hint, heading: t("Hørte ingenting"), text: t("Er mikrofonen dempet, eller er feil mikrofon valgt?"), button: t("Innstillinger"), handling: "apne-innstillinger", seconds: 5))
+      }
+      return
+    }
+
+    if o.command {
+      performCommand(o, instruction: text, focus: focus)
+      return
+    }
+
+    var enter = false
+    if i.pressEnter {
+      let without = Cleanup.replace(text, #"[\s,.]*(?:trykk enter|trykk på enter|press enter|hit enter)[.!]?\s*$"#, "", caseInsensitive: true)
+      if without != text, !without.isEmpty {
+        text = without
+        enter = true
+      }
+    }
+
+    var config = CleanupConfig(i, category: focus.category)
+    if focus.isAI {
+      // AI chats and terminals: write what was said, without polishing the tone.
+      config.style = .formal
+    }
+    if AppCategories.isSingleLine(focus.bundleID) { config.paragraphs = false }
+    text = Cleanup.finish(text, config, hints: hints)
+    guard !text.isEmpty else {
+      returnToIdle()
+      return
+    }
+    lastText = text
+
+    let out = Paster.adapt(text, to: focus, spaceAfter: i.spaceAfter)
+    var pasted = false
+    if let testOutput {
+      testOutput(out)
+      pasted = true
+    } else if let pasteOnlyWhen, !pasteOnlyWhen() {
+      log("Paste skipped by the test")
+      pasted = true
+    } else if focus.isSecureField {
+      Paster.copy(text)
+    } else {
+      pasted = Paster.paste(out, focus: focus, pressEnter: enter)
+      // If you correct a word right afterwards, Fonem asks whether it should go into the dictionary.
+      if pasted, !enter { WordLearning.follow(pasted: out, focus: focus) }
+    }
+    save(o, text: text, raw: raw.joined(separator: " "), focus: focus)
+    returnToIdle()
+    if !pasted {
+      showCard(Card(heading: t("Fant ikke noe tekstfelt"), text: t("Teksten er kopiert. Lim den inn med ⌘V."), seconds: 6))
+    }
+  }
+
+  /// Joins the chunks into one text. Where a chunk ended in the middle of a sentence,
+  /// the next one continues with a lowercase letter.
+  static func joinChunks(_ chunks: [String]) -> String {
+    var out = ""
+    for bit in chunks {
+      var b = bit.trimmingCharacters(in: .whitespaces)
+      guard !b.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+      if out.isEmpty {
+        out = b
+        continue
+      }
+      let end = out.trimmingCharacters(in: .whitespaces).last ?? "."
+      if !".!?…:\n".contains(end), let initial = b.first, initial.isUppercase {
+        let word = String(b.prefix(while: { $0.isLetter }))
+        if Paster.smallWords.contains(word.lowercased()), word != "I" { b = initial.lowercased() + b.dropFirst() }
+      }
+      out += (out.hasSuffix("\n") || b.hasPrefix("\n")) ? b : " " + b
+    }
+    return out.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private func save(_ o: Session, text: String, raw: String, focus: FocusInfo, app: String? = nil) {
+    let i = o.settings
+    let secs = Double(o.audio.count) / Double(Self.rate)
+    var row = HistoryEntry()
+    row.id = o.id
+    row.text = text
+    row.raw = raw
+    row.app = app ?? focus.appName
+    row.seconds = secs
+    row.word = Cleanup.wordCount(text)
+    row.processingMs = Int(Date().timeIntervalSince(o.processingStart ?? Date()) * 1000)
+    row.category = focus.isAI ? "ki" : focus.category.rawValue
+    row.hasAudio = i.saveHistory && i.saveAudio
+
+    if i.saveHistory {
+      Store.history.modify { h in
+        h.insert(row, at: 0)
+        if h.count > 4000 { h.removeLast(h.count - 4000) }
+      }
+      if i.saveAudio {
+        let audio = o.audio
+        let id = o.id
+        DispatchQueue.global(qos: .utility).async { RecordingStore.save(audio, id: id) }
+      }
+    }
+    Store.statistics.modify { s in
+      let n = Statistics.key(row.timestamp)
+      var d = s.days[n] ?? Statistics.Day()
+      d.word += row.word
+      d.seconds += row.seconds
+      d.total += 1
+      s.days[n] = d
+      if !row.app.isEmpty { s.apps[row.app, default: 0] += row.word }
+      s.categories[row.category, default: 0] += row.word
+    }
+    onFinish?(row)
+  }
+
+  // MARK: Command mode
+
+  private func performCommand(_ o: Session, instruction: String, focus: FocusInfo) {
+    guard LanguageModel.isAvailable else {
+      returnToIdle()
+      SoundEffects.shared.play(.failure)
+      showCard(Card(kind: .failure, heading: t("Kommandomodus trenger Apple Intelligence"), text: t("Språkmodellen på Macen er ikke klar (\(LanguageModel.status))."), seconds: 7))
+      return
+    }
+    let language = o.settings.language
+    func execute(_ selectedText: String?) {
+      Task.detached(priority: .userInitiated) {
+        let response = await LanguageModel.perform(instruction: instruction, text: selectedText, language: language)
+        await MainActor.run {
+          let `self` = Dictation.shared
+          guard self.session === o, !o.isCancelled else { return }
+          self.slowNotice?.cancel()
+          guard let response else {
+            self.returnToIdle()
+            SoundEffects.shared.play(.failure)
+            self.showCard(Card(kind: .failure, heading: t("Fikk ikke utført det"), text: t("Prøv igjen med en kortere instruks."), seconds: 5))
+            return
+          }
+          self.lastText = response
+          var pasted = false
+          if focus.isSecureField { Paster.copy(response) } else { pasted = Paster.paste(response, focus: focus) }
+          self.save(o, text: response, raw: instruction, focus: focus, app: focus.appName.isEmpty ? "Kommando" : focus.appName)
+          self.returnToIdle()
+          if !pasted { self.showCard(Card(heading: t("Fant ikke noe tekstfelt"), text: t("Svaret er kopiert. Lim det inn med ⌘V."), seconds: 6)) }
+        }
+      }
+    }
+    if let m = focus.selectedText, !m.isEmpty {
+      execute(m)
+    } else if focus.isKnownTextField != false, !focus.isSecureField, focus.before == nil {
+      // The app does not report the selection itself (web apps): get it with ⌘C.
+      Paster.copySelection { execute($0) }
+    } else {
+      execute(nil)
+    }
+  }
+
+  // MARK: Polish (⌥ 1)
+
+  /// Fixes typos and punctuation in the selected text. Your words stay as they are.
+  func polish() {
+    guard phase == .idle else { return }
+    let i = Store.settings.value
+    guard i.polish else { return }
+    guard LanguageModel.isAvailable else {
+      SoundEffects.shared.play(.failure)
+      showCard(Card(kind: .failure, heading: t("Finpuss trenger Apple Intelligence"), text: t("Språkmodellen på Macen er ikke klar (\(LanguageModel.status))."), seconds: 7))
+      return
+    }
+    let o = Session(settings: i)
+    o.processingStart = Date()
+    session = o
+    phase = .processing
+    commandMode = true
+    hotkey.setSessionActive(true)
+    onChanged?()
+
+    DispatchQueue.global(qos: .userInitiated).async {
+      let focus = Paster.focus()
+      DispatchQueue.main.async {
+        guard self.session === o, !o.isCancelled else { return }
+        if focus.isSecureField {
+          self.returnToIdle()
+          return
+        }
+        if let m = focus.selectedText, !m.isEmpty {
+          self.polish(o, m, focus)
+        } else if focus.isKnownTextField != false, focus.before == nil {
+          // The app does not report the selection itself (web apps): get it with ⌘C.
+          Paster.copySelection { self.polish(o, $0, focus) }
+        } else {
+          self.polish(o, nil, focus)
+        }
+      }
+    }
+  }
+
+  private func polish(_ o: Session, _ selectedText: String?, _ focus: FocusInfo) {
+    guard session === o, !o.isCancelled else { return }
+    guard let selectedText, selectedText.contains(where: { $0.isLetter }) else {
+      returnToIdle()
+      showCard(Card(kind: .hint, heading: t("Marker teksten først"), text: t("Marker det du vil pusse, og trykk ⌥ 1."), seconds: 4))
+      return
+    }
+    guard Cleanup.wordCount(selectedText) <= Polish.maxWords else {
+      returnToIdle()
+      showCard(Card(kind: .hint, heading: t("For mye tekst på én gang"), text: t("Finpuss tar opptil \(Polish.maxWords) ord. Marker en mindre del."), seconds: 5))
+      return
+    }
+    let language = o.settings.language
+    Task.detached(priority: .userInitiated) {
+      let response = await Polish.execute(selectedText, language: language)
+      await MainActor.run {
+        let `self` = Dictation.shared
+        guard self.session === o, !o.isCancelled else { return }
+        guard let response else {
+          self.returnToIdle()
+          SoundEffects.shared.play(.failure)
+          self.showCard(Card(kind: .failure, heading: t("Fikk ikke pusset teksten"), text: t("Språkmodellen svarte ikke. Prøv igjen."), seconds: 5))
+          return
+        }
+        guard response.text != selectedText else {
+          self.returnToIdle()
+          self.showCard(Card(heading: t("Ingenting å rette"), text: response.rejected > 0 ? t("Forslaget endret på ordene dine og ble forkastet.") : "", seconds: 3))
+          return
+        }
+        let pasted = Paster.paste(response.text, focus: focus)
+        self.returnToIdle()
+        if pasted {
+          self.showCard(Card(heading: t("Finpusset"), text: t("⌘Z angrer."), seconds: 2.4))
+        } else {
+          self.showCard(Card(heading: t("Fant ikke noe tekstfelt"), text: t("Den pussede teksten er kopiert. Lim den inn med ⌘V."), seconds: 6))
+        }
+      }
+    }
+  }
+
+  // MARK: Cancel and undo
+
+  private func cancel(silent: Bool) {
+    guard let o = session else { return }
+    let previousPhase = phase
+    o.markCancelled()
+    SpeechEngine.shared.cancel()
+    tapWait?.cancel()
+    tapWait = nil
+    slowNotice?.cancel()
+    slowNotice = nil
+    SystemAudio.restore()
+    let handsFree = o.handsFree
+    let finishedAudio = o.audio
+    returnToIdle()
+    if !silent, o.startSoundPlayed || previousPhase == .processing { SoundEffects.shared.play(.cancelled) }
+
+    audioQueue.async { [weak self] in
+      guard let self else { return }
+      // Right after release, the recording may still be in the recorder: fetch it from there so «Angre» (Undo) works.
+      let audio = previousPhase == .processing && !finishedAudio.isEmpty ? finishedAudio : self.recorder.halt()
+      guard !silent, audio.count > Self.rate * 8 / 10 else { return }
+      DispatchQueue.main.async {
+        guard self.phase == .idle else { return }
+        self.cancelled = (audio, handsFree)
+        self.showCard(Card(heading: t("Diktering avbrutt"), button: t("Angre"), handling: "angre", seconds: 4))
+      }
+    }
+  }
+
+  /// The button in the «Diktering avbrutt» (Dictation cancelled) card: process the recording anyway.
+  private func undoCancel() {
+    guard phase == .idle, let a = cancelled else { return }
+    cancelled = nil
+    processRecording(a.audio)
+  }
+
+  /// Runs a finished recording through the whole pipeline and pastes.
+  private func processRecording(_ audio: [Float]) {
+    let i = Store.settings.value
+    let new = Session(settings: i)
+    session = new
+    phase = .processing
+    new.processingStart = Date()
+    new.highestLevel = 1
+    hotkey.setSessionActive(true)
+    onChanged?()
+    DispatchQueue.global(qos: .userInitiated).async { new.setFocus(Paster.focus()) }
+    for bit in Self.splitUp(audio) { enqueueChunk(new, audio: bit, to: 0) }
+    new.cutIndex = audio.count
+    recordingFinished(new, audio)
+  }
+
+  /// Splits a long recording into chunks of under half a minute, cut where it is quietest.
+  static func splitUp(_ audio: [Float]) -> [[Float]] {
+    var chunks: [[Float]] = []
+    var from = 0
+    while audio.count - from > 28 * rate {
+      let a = from + 20 * rate
+      let cut = a + quietestPoint(Array(audio[a..<(from + 28 * rate)]))
+      chunks.append(Array(audio[from..<cut]))
+      from = cut
+    }
+    if from < audio.count { chunks.append(Array(audio[from...])) }
+    return chunks
+  }
+
+  private func returnToIdle() {
+    ticker?.invalidate()
+    ticker = nil
+    session = nil
+    phase = .idle
+    commandMode = false
+    hotkey.setSessionActive(false)
+    onChanged?()
+  }
+
+  // MARK: Cards and buttons
+
+  func showCard(_ k: Card?) { onCard?(k) }
+
+  /// The buttons in the cards.
+  func perform(_ handling: String) {
+    switch handling {
+    case "angre": undoCancel()
+    case "laer-ord": WordLearning.accept()
+    case "apne-mikrofon": Permissions.reveal(.microphone)
+    case "apne-modell": onOpen?("innstillinger")
+    case "apne-innstillinger": onOpen?("innstillinger")
+    case "apne": onOpen?("hjem")
+    default: _ = Meetings.perform(handling, reveal: onOpen)
+    }
+  }
+
+  // MARK: Last dictation
+
+  var hasLastText: Bool { !lastText.isEmpty }
+
+  func pasteLastDictation() {
+    guard phase == .idle else { return }
+    guard !lastText.isEmpty else {
+      showCard(Card(kind: .hint, heading: t("Ingen diktering å lime inn ennå"), seconds: 2.5))
+      return
+    }
+    let text = lastText
+    let addSpace = Store.settings.value.spaceAfter
+    DispatchQueue.global(qos: .userInitiated).async {
+      let focus = Paster.focus()
+      DispatchQueue.main.async {
+        let out = Paster.adapt(text, to: focus, spaceAfter: addSpace)
+        if focus.isSecureField || !Paster.paste(out, focus: focus) {
+          Paster.copy(text)
+          self.showCard(Card(heading: t("Fant ikke noe tekstfelt"), text: t("Teksten er kopiert. Lim den inn med ⌘V."), seconds: 5))
+        }
+      }
+    }
+  }
+
+  // MARK: History: retry, play back
+
+  private var player: AVAudioPlayer?
+
+  /// Runs a saved recording again with the current settings and updates the row.
+  func retry(_ id: String, done: @escaping (HistoryEntry?) -> Void) {
+    guard RecordingStore.exists(id) else { done(nil); return }
+    let i = Store.settings.value
+    Task.detached(priority: .userInitiated) {
+      guard let audio = try? SoundFile.read(RecordingStore.path(id)), !audio.isEmpty else {
+        await MainActor.run { done(nil) }
+        return
+      }
+      let o = Session(settings: i)
+      let old = Store.history.value.first { $0.id == id }
+      let category = AppCategory(rawValue: old?.category ?? "") ?? .other
+      o.setCategory(category, ai: old?.category == "ki")
+      for bit in Self.splitUp(audio) { await Self.processChunk(o, bit) }
+      let (chunks, raw, _) = o.result
+      var config = CleanupConfig(i, category: category)
+      if old?.category == "ki" { config.style = .formal }
+      let combined = Self.joinChunks(chunks)
+      let text = Cleanup.finish(combined, config, hints: await Cleanup.paragraphHints(combined, config))
+      await MainActor.run {
+        guard !text.isEmpty else { done(nil); return }
+        var new: HistoryEntry?
+        Store.history.modify { h in
+          guard let n = h.firstIndex(where: { $0.id == id }) else { return }
+          h[n].text = text
+          h[n].raw = raw.joined(separator: " ")
+          h[n].word = Cleanup.wordCount(text)
+          new = h[n]
+        }
+        done(new)
+      }
+    }
+  }
+
+  /// Plays back a saved recording. Returns false when it no longer exists.
+  @discardableResult
+  func playRecording(_ id: String) -> Bool {
+    player?.stop()
+    guard RecordingStore.exists(id), let s = try? AVAudioPlayer(contentsOf: RecordingStore.path(id)) else { return false }
+    player = s
+    s.play()
+    return true
+  }
+
+  func stopPlayback() {
+    player?.stop()
+    player = nil
+  }
+
+  private static func pruneRecordings() {
+    let removed = Set(RecordingStore.pruneOld())
+    // Rows whose recording is gone should not offer playback.
+    let rows = Store.history.value
+    let missing = rows.filter { $0.hasAudio && !RecordingStore.exists($0.id) }.map(\.id)
+    guard !removed.isEmpty || !missing.isEmpty else { return }
+    let gone = removed.union(missing)
+    Store.history.modify { h in
+      for n in h.indices where gone.contains(h[n].id) { h[n].hasAudio = false }
+    }
+  }
+
+  // MARK: Microphone test (onboarding and settings)
+
+  private let testRecorder = Recorder()
+  private var testTicker: Timer?
+  var onTestLevel: ((Float) -> Void)?
+
+  func startMicTest() {
+    guard phase == .idle, Permissions.hasMicrophone else { return }
+    stopMicTest()
+    let uid = Store.settings.value.microphone
+    audioQueue.async { [weak self] in
+      guard let self else { return }
+      do { try self.testRecorder.start(deviceUID: uid) } catch { log("Microphone test: \(error.localizedDescription)") }
+    }
+    let started = Date()
+    testTicker = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
+      guard let self else { return }
+      self.onTestLevel?(self.testRecorder.audioLevel)
+      if Date().timeIntervalSince(started) > 90 { self.stopMicTest() }
+    }
+    if let testTicker { RunLoop.main.add(testTicker, forMode: .common) }
+  }
+
+  func stopMicTest() {
+    guard testTicker != nil else { return }
+    testTicker?.invalidate()
+    testTicker = nil
+    onTestLevel?(0)
+    audioQueue.async { [weak self] in self?.testRecorder.halt() }
+  }
+
+  func shutDown() {
+    ticker?.invalidate()
+    accessWatcher?.invalidate()
+    hotkey.halt()
+    SystemAudio.restore()
+    audioQueue.sync {
+      recorder.halt()
+      testRecorder.halt()
+    }
+  }
+}
+
+// MARK: - One dictation
+
+/// What belongs to one dictation. The chunks are filled in by the work queue, the rest
+/// is owned by the main thread.
+final class Session: @unchecked Sendable {
+  let id = UUID().uuidString
+  let started = Date()
+  let settings: Settings
+  let dictionary: [DictionaryEntry]
+
+  // Main thread only.
+  var handsFree = false
+  var handsFreeSince: Date?
+  var microphoneReady: Date?
+  var startSoundPlayed = false
+  var notified = false
+  var cutIndex = 0
+  var highestLevel: Float = 0
+  var processingStart: Date?
+  var audio: [Float] = []
+  var chain: Task<Void, Never>?
+
+  private let lock = NSLock()
+  private var _command = false
+  private var _cancelled = false
+  private var _chunks: [String] = []
+  private var _raw: [String] = []
+  private var _failure: Error?
+  private var _category: AppCategory = .other
+  private var _ai = false
+
+  init(settings: Settings) {
+    self.settings = settings
+    dictionary = Store.dictionary.value
+  }
+
+  var command: Bool {
+    get { lock.lock(); defer { lock.unlock() }; return _command }
+    set { lock.lock(); _command = newValue; lock.unlock() }
+  }
+  var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return _cancelled }
+  func markCancelled() { lock.lock(); _cancelled = true; lock.unlock() }
+  func setError(_ e: Error) { lock.lock(); _failure = e; lock.unlock() }
+  func setFocus(_ f: FocusInfo) { setCategory(f.category, ai: f.isAI) }
+  func setCategory(_ k: AppCategory, ai: Bool) { lock.lock(); _category = k; _ai = ai; lock.unlock() }
+
+  func append(raw: String, cleaned: String) {
+    lock.lock()
+    _raw.append(raw)
+    if !cleaned.isEmpty { _chunks.append(cleaned) }
+    lock.unlock()
+  }
+
+  var rawSoFar: String { lock.lock(); defer { lock.unlock() }; return _raw.joined(separator: " ") }
+  var result: ([String], [String], Error?) { lock.lock(); defer { lock.unlock() }; return (_chunks, _raw, _failure) }
+
+  /// The setup for cleaning up one chunk. The tone is applied at the end, once the whole text has been joined.
+  var chunkConfig: CleanupConfig {
+    lock.lock()
+    let k = _category
+    let ai = _ai
+    lock.unlock()
+    var o = CleanupConfig(settings, category: k)
+    o.dictionary = dictionary
+    // AI chats and terminals get the text as it was said, only lightly cleaned up.
+    if ai, o.level == .smart { o.level = .light }
+    return o
+  }
+}

@@ -1,0 +1,350 @@
+import AppKit
+
+// ============================================================
+//  FONEM — dictation that happens on your Mac.
+//
+//  Hold a key, speak, release: the text appears where the cursor is.
+//  The speech is turned into text by a model that runs locally
+//  (NB-Whisper from the National Library of Norway), and cleaned up by the language
+//  model that comes with macOS. Nothing is sent anywhere.
+//
+//  Built by build.sh (swiftc, no Xcode project).
+// ============================================================
+
+/// What ties the parts together when something changes.
+enum AppCore {
+  static func settingsChanged(from old: Settings, to new: Settings) {
+    Dictation.shared.applySettings(new)
+    if old.launchAtLogin != new.launchAtLogin {
+      if !Permissions.setLaunchAtLogin(new.launchAtLogin) {
+        // The system said no (the app may not be in Applications): show it as it is.
+        Store.settings.modify { $0.launchAtLogin = Permissions.launchesAtLogin }
+      }
+    }
+    let support = LanguageBlend.support(for: new)
+    if old.model != new.model || support != LanguageBlend.support(for: old),
+      let m = ModelCatalog.find(new.model), ModelCatalog.isInstalled(m)
+    {
+      // The multilingual model should not take up memory when it is not in use.
+      if support == nil { SpeechEngine.shared.releaseSupport() }
+      if old.model != new.model || SpeechEngine.shared.isLoaded {
+        SpeechEngine.shared.warmUp(new.model, support: support) { _ in DispatchQueue.main.async { AppCore.stateChanged() } }
+      }
+    }
+    if new.cleanup == .smart, old.cleanup != .smart { LanguageModel.warmUp() }
+    if old.microphone != new.microphone { Dictation.shared.stopMicTest() }
+    stateChanged()
+  }
+
+  static func stateChanged() {
+    Overlay.shared.refresh()
+    MenuBar.shared.refresh()
+    MainWindow.shared.sendState()
+  }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    NSWindow.allowsAutomaticWindowTabbing = false
+    buildMenu()
+
+    if let failure = misplacement() {
+      NSApp.setActivationPolicy(.regular)
+      NSApp.activate(ignoringOtherApps: true)
+      let warning = NSAlert()
+      warning.messageText = t("Flytt Fonem til Programmer først")
+      warning.informativeText = failure
+      warning.addButton(withTitle: t("Avslutt"))
+      warning.runModal()
+      NSApp.terminate(nil)
+      return
+    }
+
+    let d = Dictation.shared
+    d.onChanged = {
+      Overlay.shared.refresh()
+      MenuBar.shared.refresh()
+      MainWindow.shared.phaseChanged()
+    }
+    d.onCard = { Overlay.shared.showCard($0) }
+    d.onFinish = { row in MainWindow.shared.rowAdded(row) }
+    d.onOpen = { page in MainWindow.shared.present(page: page) }
+    d.onCapture = { h in MainWindow.shared.captured(h) }
+    d.onTestLevel = { MainWindow.shared.testLevel($0) }
+    ModelDownloader.shared.onChanged = {
+      let i = Store.settings.value
+      // A new model that has just been downloaded is loaded right away if it is the one selected.
+      // The same goes for the multilingual model that listens alongside.
+      if ModelDownloader.shared.active == nil, let m = ModelCatalog.find(i.model), ModelCatalog.isInstalled(m) {
+        let support = LanguageBlend.support(for: i)
+        if !SpeechEngine.shared.isLoaded {
+          SpeechEngine.shared.warmUp(i.model, support: support) { _ in DispatchQueue.main.async { AppCore.stateChanged() } }
+        } else if support != nil {
+          SpeechEngine.shared.warmUp(i.model, support: support)
+        }
+      }
+      MainWindow.shared.sendState()
+    }
+
+    Overlay.shared.buildMenu = { MenuBar.shared.pillMenu() }
+    // During development, and only with test data: «--plass oppe|venstre|hoyre|nede» (top|left|right|bottom) moves the pill.
+    if let n = CommandLine.arguments.firstIndex(of: "--plass"), n + 1 < CommandLine.arguments.count,
+      ProcessInfo.processInfo.environment["FONEM_DATA"] != nil, let p = PillPosition(rawValue: CommandLine.arguments[n + 1])
+    {
+      Store.settings.modify { $0.pillPlacement = p }
+    }
+    Overlay.shared.start()
+    MenuBar.shared.start()
+    // Test runs and demos of the pill must never listen to the keyboard.
+    if CommandLine.arguments.contains("--test-okt") || CommandLine.arguments.contains("--demo-pille") || CommandLine.arguments.contains("--demo-notat") || CommandLine.arguments.contains("--test-notat") { d.listeningDisabled = true }
+    d.start()
+    // During development, and only with test data: «--demo-notat» shows the notepad without taking the keyboard.
+    if CommandLine.arguments.contains("--demo-notat"), ProcessInfo.processInfo.environment["FONEM_DATA"] != nil {
+      d.listeningDisabled = true
+      if Notepad.shared.text.isEmpty {
+        Notepad.shared.insert("Ring Kari om leveransen før fredag.\n\nHuskeliste til møtet:\nNye bilder til nettbutikken, pris på frakt og hvem som tar kundeservice i jula.")  // Demo text. lang: ok
+      }
+      Notepad.shared.present(takeFocus: false)
+    }
+    // During development, and only with test data: «--test-notat» tries the notepad for real (it takes the keyboard
+    // for half a second), but waits until keyboard and mouse have been idle, so it never receives anything you type.
+    if CommandLine.arguments.contains("--test-notat"), ProcessInfo.processInfo.environment["FONEM_DATA"] != nil {
+      d.listeningDisabled = true
+      Tests.testNote()
+    }
+    MeetingRecorder.shared.onChanged = {
+      MenuBar.shared.refresh()
+      MainWindow.shared.sendState()
+    }
+    Meetings.onSummary = { MainWindow.shared.sendState() }
+    // The call watcher runs only in normal operation, never in test runs or with test data.
+    if !d.listeningDisabled, !CommandLine.arguments.contains("--test-ekte"), ProcessInfo.processInfo.environment["FONEM_DATA"] == nil { Meetings.connect() }
+
+    // The setting should show what the system actually does.
+    // After the rename from Tale, macOS must be told that it is Fonem that should launch at login.
+    if Migration.migratedNow, Store.settings.value.launchAtLogin, !Permissions.launchesAtLogin {
+      _ = Permissions.setLaunchAtLogin(true)
+    }
+    let starters = Permissions.launchesAtLogin
+    if Store.settings.value.launchAtLogin != starters { Store.settings.modify { $0.launchAtLogin = starters } }
+
+    if let n = CommandLine.arguments.firstIndex(of: "--demo-pille"), n + 1 < CommandLine.arguments.count {
+      demoPill(CommandLine.arguments[n + 1])
+    }
+
+    // For tests: a whole dictation with audio from a file (see Tests.swift).
+    if let n = CommandLine.arguments.firstIndex(of: "--test-okt"), n + 1 < CommandLine.arguments.count {
+      let a = CommandLine.arguments
+      let scenario = a.firstIndex(of: "--scenario").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil } ?? "hold"
+      Tests.runSession(file: a[n + 1], scenario: scenario)
+    }
+
+    if let n = CommandLine.arguments.firstIndex(of: "--test-ekte"), n + 1 < CommandLine.arguments.count {
+      let a = CommandLine.arguments
+      Tests.runLive(divide: a[n + 1], file: n + 2 < a.count ? a[n + 2] : nil, app: n + 3 < a.count ? a[n + 3] : nil)
+    }
+
+    let i = Store.settings.value
+    // Developer flags ask for the window explicitly. Otherwise Fonem starts quietly in the menu bar at login,
+    // and when the user is in another app in full screen (the window should not cover what they are doing).
+    let requested = ["--side", "--fane", "--steg", "--ark", "--apne-mote", "--beskjed"].contains(where: CommandLine.arguments.contains)
+    let silent = CommandLine.arguments.contains("--stille")
+      || (i.onboardingDone && !requested && (launchedAtLogin() || FullScreen.before()))
+    if let n = CommandLine.arguments.firstIndex(of: "--skriv-fullskjerm"), n + 1 < CommandLine.arguments.count {
+      try? FullScreen.explain().write(toFile: CommandLine.arguments[n + 1], atomically: true, encoding: .utf8)
+    }
+    if silent {
+      NSApp.setActivationPolicy(.accessory)
+    } else {
+      // During development: «--side innsikt» and «--fane lyd» open the window directly on a specific page.
+      func value(_ flags: String) -> String? {
+        guard let n = CommandLine.arguments.firstIndex(of: flags), n + 1 < CommandLine.arguments.count else { return nil }
+        return CommandLine.arguments[n + 1]
+      }
+      if let selectedTab = value("--fane") { AppModel.shared.selectedTab = selectedTab }
+      if let steps = value("--steg").flatMap({ Int($0) }) {
+        AppModel.shared.onboardingStep = steps
+        AppModel.shared.forceOnboarding = true
+      }
+      // With test data (screenshots during development) the window must never take focus.
+      MainWindow.shared.present(
+        page: value("--side") ?? (value("--fane") != nil ? "innstillinger" : nil),
+        activate: ProcessInfo.processInfo.environment["FONEM_DATA"] == nil)
+      // More developer flags, for screenshots: sheet, message, question, background and window size.
+      let m = AppModel.shared
+      if CommandLine.arguments.contains("--apne-mote") { m.openMeeting = Store.meetings.value.first?.id }
+      if let b = value("--bakgrunn") { m.i.backdrop = b }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+        if let st = value("--storrelse")?.split(separator: "x").compactMap({ Double($0) }), st.count == 2, let v = MainWindow.shared.win {
+          v.setFrame(NSRect(x: v.frame.minX, y: v.frame.maxY - st[1], width: st[0], height: st[1]), display: true)
+        }
+        switch value("--ark") {
+        case "ord": m.editWord()
+        case "snarvei": m.editSnippet()
+        case "slett-alt": m.confirmDeleteAll = true
+        case "slett-rad": m.rowToDelete = m.rows.first
+        case "tast": m.captureKey()
+        default: break
+        }
+        if let b = value("--beskjed") { m.si(b, failure: CommandLine.arguments.contains("--feil")) }
+      }
+    }
+  }
+
+  /// Shows the pill in one specific state, for screenshots during development.
+  private func demoPill(_ subtitle: String) {
+    let m = Overlay.shared.model
+    Overlay.shared.isDemo = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+      switch subtitle {
+      case "svever": m.hovering = true
+      case "tar-opp":
+        m.level = { Float(0.55 + 0.4 * sin(Date().timeIntervalSinceReferenceDate * 3.1)) }
+        m.phase = .recording
+      case "kommando":
+        m.level = { 0.7 }
+        m.command = true
+        m.phase = .recording
+      case "handsfri":
+        m.level = { Float(0.55 + 0.4 * sin(Date().timeIntervalSinceReferenceDate * 3.1)) }
+        m.phase = .handsFree
+      case "behandler": m.phase = .processing
+      case "syklus":
+        // Goes through all the states, so the transitions can be photographed frame by frame.
+        let audio: () -> Float = { Float(0.55 + 0.4 * sin(Date().timeIntervalSinceReferenceDate * 3.1)) }
+        let steps: [() -> Void] = [
+          { m.hovering = true },
+          { m.hovering = false; m.level = audio; m.phase = .recording },
+          { m.phase = .handsFree },
+          { m.phase = .processing },
+          { m.phase = .idle; Overlay.shared.showCard(Card(heading: t("Diktering avbrutt"), button: t("Angre"), handling: "angre", seconds: 30)) },
+          { Overlay.shared.showCard(nil) },
+        ]
+        for (n, s) in steps.enumerated() {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 1.1 * Double(n)) { s() }
+        }
+      case "kort":
+        Overlay.shared.showCard(Card(heading: t("Diktering avbrutt"), button: t("Angre"), handling: "angre", seconds: 30))
+      case "kort-feil":
+        Overlay.shared.showCard(Card(kind: .failure, heading: t("Fonem har ikke tilgang til mikrofonen"), text: t("Slå den på i Systeminnstillinger."), button: t("Åpne"), handling: "apne-mikrofon", seconds: 30))
+      case "kort-hint":
+        Overlay.shared.showCard(Card(kind: .hint, heading: t("Hold inne fn mens du snakker"), text: t("Dobbelttrykk for å diktere uten å holde."), seconds: 30))
+      default: break
+      }
+    }
+  }
+
+  /// Right after login the app starts in the background (only the pill and the menu bar).
+  private func launchedAtLogin() -> Bool {
+    guard Permissions.launchesAtLogin else { return false }
+    if let h = NSAppleEventManager.shared().currentAppleEvent, h.eventID == kAEOpenApplication,
+      h.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    {
+      return true
+    }
+    // Fallback: the app started within the first minute after the Mac turned on.
+    return ProcessInfo.processInfo.systemUptime < 90
+  }
+
+  /// The app must live somewhere permanent (not on the disk image), or macOS will not remember the permissions.
+  private func misplacement() -> String? {
+    let path = Bundle.main.bundlePath
+    guard path.hasSuffix(".app") else { return nil }
+    if path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/") {
+      return t("Dra Fonem til Programmer-mappen og åpne den derfra. macOS husker bare tillatelsene til mikrofon og tastatur for apper som ligger fast.")
+    }
+    return nil
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    MainWindow.shared.present()
+    return false
+  }
+
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+  func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    SpeechEngine.shared.cancel()
+    Dictation.shared.shutDown()
+    // The model must be released before the process exits, or Metal blocks the shutdown.
+    SpeechEngine.shared.shutDown()
+  }
+
+  // MARK: The menu
+
+  @objc private func showSettings() { MainWindow.shared.present(page: "innstillinger") }
+  @objc private func showHome() { MainWindow.shared.present() }
+  @objc private func closeWindow() { MainWindow.shared.dismiss() }
+
+  private func buildMenu() {
+    let primary = NSMenu()
+
+    let app = NSMenu()
+    app.addItem(withTitle: t("Om Fonem"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+    app.addItem(.separator())
+    let input = app.addItem(withTitle: t("Innstillinger …"), action: #selector(showSettings), keyEquivalent: ",")
+    input.target = self
+    app.addItem(.separator())
+    app.addItem(withTitle: t("Skjul Fonem"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    let others = app.addItem(withTitle: t("Skjul andre"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+    others.keyEquivalentModifierMask = [.command, .option]
+    app.addItem(withTitle: t("Vis alle"), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+    app.addItem(.separator())
+    app.addItem(withTitle: t("Avslutt Fonem"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    let appMenuItem = NSMenuItem()
+    appMenuItem.submenu = app
+    primary.addItem(appMenuItem)
+
+    let editMenu = NSMenu(title: t("Rediger"))
+    editMenu.addItem(withTitle: t("Angre"), action: Selector(("undo:")), keyEquivalent: "z")
+    let redoItem = editMenu.addItem(withTitle: t("Gjør om"), action: Selector(("redo:")), keyEquivalent: "z")
+    redoItem.keyEquivalentModifierMask = [.command, .shift]
+    editMenu.addItem(.separator())
+    editMenu.addItem(withTitle: t("Klipp ut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    editMenu.addItem(withTitle: t("Kopier"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    editMenu.addItem(withTitle: t("Lim inn"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    editMenu.addItem(withTitle: t("Merk alt"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    let editItem = NSMenuItem()
+    editItem.submenu = editMenu
+    primary.addItem(editItem)
+
+    let win = NSMenu(title: t("Vindu"))
+    win.addItem(withTitle: t("Minimer"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    win.addItem(withTitle: t("Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    let dismiss = win.addItem(withTitle: t("Lukk"), action: #selector(closeWindow), keyEquivalent: "w")
+    dismiss.target = self
+    win.addItem(.separator())
+    let present = win.addItem(withTitle: "Fonem", action: #selector(showHome), keyEquivalent: "0")
+    present.target = self
+    let windowMenuItem = NSMenuItem()
+    windowMenuItem.submenu = win
+    primary.addItem(windowMenuItem)
+
+    NSApp.mainMenu = primary
+    NSApp.windowsMenu = win
+  }
+}
+
+// MARK: - Entry point
+
+// Test runs from the command line come first; otherwise the app starts.
+let arguments = Array(CommandLine.arguments.dropFirst())
+if !Tests.execute(arguments) {
+  // Only one instance at a time: if Fonem is already running, it is brought forward instead.
+  let me = NSRunningApplication.current
+  if let id = Bundle.main.bundleIdentifier,
+    let supportRun = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0.processIdentifier != me.processIdentifier })
+  {
+    supportRun.activate()
+    exit(0)
+  }
+  // The data folder is prepared before anything else reads from it (it moves the data over from Tale the first time).
+  _ = Paths.support
+  let app = NSApplication.shared
+  let appDelegate = AppDelegate()
+  app.delegate = appDelegate
+  app.setActivationPolicy(.accessory)
+  app.run()
+}

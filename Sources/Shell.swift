@@ -1,0 +1,151 @@
+import SwiftUI
+
+// ============================================================
+//  The shell: sidebar on the left, the page on the right.
+//
+//  NavigationSplitView provides the system's own sidebar and tool-
+//  bar. On macOS 26 both are Liquid Glass floating over
+//  the content, and the background continues underneath them.
+// ============================================================
+
+struct SidebarItem: Identifiable {
+  let id: String
+  let name: String
+  let symbol: String
+
+  static let all = [
+    SidebarItem(id: "hjem", name: t("Hjem"), symbol: "house"),
+    SidebarItem(id: "moter", name: t("Møter"), symbol: "person.2.wave.2"),
+    SidebarItem(id: "innsikt", name: t("Innsikt"), symbol: "chart.bar"),
+    SidebarItem(id: "ordbok", name: t("Ordbok"), symbol: "character.book.closed"),
+    SidebarItem(id: "snarveier", name: t("Snarveier"), symbol: "bolt"),
+    SidebarItem(id: "stil", name: t("Stil"), symbol: "pencil.line"),
+  ]
+  static let settings = SidebarItem(id: "innstillinger", name: t("Innstillinger"), symbol: "gearshape")
+}
+
+struct RootView: View {
+  @ObservedObject var m: AppModel
+
+  var body: some View {
+    Group {
+      if m.i.onboardingDone && !m.forceOnboarding {
+        Shell(m: m)
+      } else {
+        Onboarding(m: m)
+      }
+    }
+    .overlay(alignment: .bottom) {
+      if let b = m.notice {
+        NoticeView(notice: b)
+          .id(b.id)
+          .transition(.move(edge: .bottom).combined(with: .opacity))
+      }
+    }
+    .tint(Palette.accent)
+    .preferredColorScheme(.dark)
+  }
+}
+
+struct Shell: View {
+  @ObservedObject var m: AppModel
+
+  var body: some View {
+    NavigationSplitView {
+      ScrollView {
+        VStack(spacing: 0) {
+          ForEach(SidebarItem.all) { s in
+            SidebarRow(choice: s, selected: m.page == s.id) { m.goTo(s.id) }
+          }
+          SidebarRow(choice: SidebarItem.settings, selected: m.page == SidebarItem.settings.id) { m.goTo(SidebarItem.settings.id) }
+            .padding(.top, 14)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+      }
+      .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 260)
+      .safeAreaInset(edge: .bottom, spacing: 0) { StatusBar(m: m) }
+    } detail: {
+      Group {
+        switch m.page ?? "hjem" {
+        case "moter": MeetingsPage(m: m)
+        case "innsikt": InsightsPage(m: m)
+        case "ordbok": DictionaryPage(m: m)
+        case "snarveier": SnippetsPage(m: m)
+        case "stil": StylePage(m: m)
+        case "innstillinger": SettingsPage(m: m)
+        default: HomePage(m: m)
+        }
+      }
+      .background { Backdrop(name: m.i.backdrop) }
+    }
+    // ⌘1–⌘5 switch pages, as in Finder and Mail.
+    .background {
+      ForEach(Array(SidebarItem.all.enumerated()), id: \.offset) { n, s in
+        Button("") { m.goTo(s.id) }
+          .keyboardShortcut(KeyEquivalent(Character("\(n + 1)")), modifiers: .command)
+          .opacity(0)
+          .accessibilityHidden(true)
+      }
+    }
+  }
+}
+
+/// A row in the sidebar. As in Finder and Notes: the selected row gets a neutral,
+/// rounded highlight, and the symbol carries the app's colour. The highlight never turns
+/// system blue, wherever keyboard focus is.
+struct SidebarRow: View {
+  let choice: SidebarItem
+  let selected: Bool
+  let handling: () -> Void
+  @StateObject private var hoverState = HoverTracker()
+
+  var body: some View {
+    let form = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    Button(action: handling) {
+      HStack(spacing: 8) {
+        Image(systemName: choice.symbol)
+          .font(.system(size: 14, weight: .medium))
+          .foregroundStyle(Palette.accent)
+          .frame(width: 22)
+        Text(choice.name)
+          .font(.system(size: 13, weight: selected ? .medium : .regular))
+          .foregroundStyle(.primary)
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 7)
+      .frame(height: 32)
+      .background(form.fill(.white.opacity(selected ? 0.15 : (hoverState.over ? 0.07 : 0))))
+      .contentShape(form)
+    }
+    .buttonStyle(.plain)
+    .onHover { hoverState.over = $0 }
+    .animation(.easeOut(duration: 0.12), value: hoverState.over)
+    .accessibilityLabel(choice.name)
+    .accessibilityAddTraits(selected ? [.isSelected] : [])
+  }
+}
+
+/// At the bottom of the sidebar: is the app ready, is it listening, is something missing?
+struct StatusBar: View {
+  @ObservedObject var m: AppModel
+
+  var body: some View {
+    let s = m.status
+    HStack(spacing: 7) {
+      Circle()
+        .fill(s.tone)
+        .frame(width: 7, height: 7)
+        .shadow(color: s.tone.opacity(0.7), radius: 4)
+      Text(s.text)
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+      if s.keyStroke { KeyCombo(m.hotkey) }
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 18)
+    .padding(.vertical, 14)
+    .accessibilityElement(children: .combine)
+  }
+}

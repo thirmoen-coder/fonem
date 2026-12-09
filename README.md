@@ -51,7 +51,7 @@ warning instead.
 3. Build Fonem and put it in Applications.
 
    ```sh
-   zsh bygg.sh installer
+   zsh build.sh installer
    ```
 
 4. Open Fonem from Applications. It walks you through microphone and
@@ -72,8 +72,8 @@ Because you build the app on your own Mac, macOS opens it without the
   xcode-select --install
   ```
 
-  Then run `zsh bygg.sh installer` again. `xcrun --show-sdk-version` should
-  say 26 or higher. `bygg.sh` picks a newer set of tools by itself when one is
+  Then run `zsh build.sh installer` again. `xcrun --show-sdk-version` should
+  say 26 or higher. `build.sh` picks a newer set of tools by itself when one is
   installed next to an old Xcode, and with Xcode you can also update it in the
   App Store.
 - **Fonem needs macOS 26**: update macOS first. Fonem uses the on-device
@@ -84,7 +84,7 @@ Because you build the app on your own Mac, macOS opens it without the
 ```sh
 cd fonem
 git pull
-zsh bygg.sh installer
+zsh build.sh installer
 ```
 
 Your dictionary, snippets and history stay where they are. A self-built app
@@ -96,12 +96,12 @@ Security → Accessibility, remove Fonem with the minus button and add it again.
 
 | Command | Result |
 | --- | --- |
-| `zsh bygg.sh installer` | Builds the app and installs it in `/Applications` |
-| `zsh bygg.sh app` | Builds only the app, in `bygg/` |
-| `zsh bygg.sh` | Builds the app and a `Fonem.dmg` in `bygg/` |
-| `zsh bygg-test.sh` | Builds the engine without windows, for quick tests |
+| `zsh build.sh installer` | Builds the app and installs it in `/Applications` |
+| `zsh build.sh app` | Builds only the app, in `build/` |
+| `zsh build.sh` | Builds the app and a `Fonem.dmg` in `build/` |
+| `zsh build-test.sh` | Builds the engine without windows, for quick tests |
 
-Signing is chosen with `FONEM_SIGNER` (see the top of `bygg.sh`). Without a
+Signing is chosen with `FONEM_SIGNER` (see the top of `build.sh`). Without a
 certificate the app is signed ad hoc, which is all a local build needs.
 
 ## Tests
@@ -111,28 +111,31 @@ your real data is never touched.
 
 ```sh
 export FONEM_DATA="$(mktemp -d)"
-APP=bygg/Fonem.app/Contents/MacOS/Fonem
+APP=build/Fonem.app/Contents/MacOS/Fonem
 $APP --test-logikk
 $APP --test-rydding
 $APP --test-avsnitt
 FONEM_SPRAK=en $APP --test-sprak
 ```
 
-`python3 Verktoy/sprak-lint.py` checks that every user-facing string in the
+`python3 Tools/l10n-lint.py` checks that every user-facing string in the
 code has an English translation.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `Kilde/` | The source (Swift, SwiftUI and AppKit) |
-| `Sprak/en/` | The English translation, one `.strings` file per source file ([how it works](Sprak/README.md)) |
-| `Ressurser/` | Backgrounds and the voice activity model |
-| `Rammeverk/` | `whisper.framework` from whisper.cpp |
-| `Verktoy/` | Build tools: icon, DMG background, language check |
+| `Sources/` | The source (Swift, SwiftUI and AppKit) |
+| `Localization/en/` | The English translation, one `.strings` file per source file ([how it works](Localization/README.md)) |
+| `Resources/` | Backgrounds and the voice activity model |
+| `Frameworks/` | `whisper.framework` from whisper.cpp |
+| `Tools/` | Build tools: icon, DMG background, language check |
 
-The source is written in Norwegian (names, comments and the Norwegian UI
-text); the app itself runs in English or Norwegian.
+The code, comments and build tools are in English. The user interface is
+written in Norwegian in the source, inside `t("…")`, and translated to English
+in `Localization/en/`, so both languages ship in the same app. Norwegian word
+lists, test sentences and voice commands stay in Norwegian because they are
+data the app works on.
 
 ## License
 
