@@ -204,6 +204,11 @@ final class MeetingRecorder: @unchecked Sendable {
     var buffer: [Float] = []
     var offset = 0        // samples already sent on
     var lastText = ""
+    // Used only while transcribing, one chunk at a time: the end of the previous chunk, and the line it became.
+    var lastRaw = ""
+    var lastAudio: [Float] = []
+    var lastEnd = 0
+    var lastLine = ""
     var started = false        // has delivered audio, and the timeline is aligned with the clock
     init(_ speaker: String) { self.speaker = speaker }
   }
@@ -349,7 +354,7 @@ final class MeetingRecorder: @unchecked Sendable {
     collect(note: id)
     for s in [others, me] {
       let n = s.buffer.count
-      if let cut = Dictation.cutPoint(total: n, cutIndex: 0, slice: { Array(s.buffer[max(0, $0)..<n]) }) {
+      if let cut = Dictation.cutPoint(total: n, cutIndex: 0, longest: Stitcher.chunkSeconds, slice: { Array(s.buffer[max(0, $0)..<n]) }) {
         send(s, to: min(max(cut, 1), n), note: id)
       }
     }
@@ -402,11 +407,34 @@ final class MeetingRecorder: @unchecked Sendable {
   private func setLastText(_ s: SpeakerStream, _ t: String) { lock.lock(); s.lastText = t; lock.unlock() }
 
   private func process(_ audio: [Float], stream s: SpeakerStream, t0: Double, note: String, _ i: Settings) async {
-    let previous = isLast(s)
-    let prompt = Prompt.build(dictionary: Store.dictionary.value, previous: previous)
-    guard let t = try? await SpeechEngine.shared.transcribeAsync(
-      audio, model: i.model, language: i.language, prompt: prompt, support: LanguageBlend.support(for: i)), t.hasSpeech
-    else { return }
+    // A sentence that was cut in two is heard again from a little earlier, and finished in the line it began in (see Stitching.swift).
+    // Only when the speaker simply kept talking.
+    let start = Int(t0 * Double(SpeechEngine.rate))
+    let kept = start - s.lastEnd < SpeechEngine.rate * 3 / 2 && Stitcher.canJoin(s.lastRaw)
+    let lead = kept ? Stitcher.lead(s.lastAudio, own: audio.count) : []
+    let lastRaw = s.lastRaw
+    s.lastAudio = []
+    s.lastRaw = ""
+    let dictionary = Store.dictionary.value
+    func transcribe(_ audio: [Float], lead: Int, previous: String) async -> Transcription? {
+      try? await SpeechEngine.shared.transcribeAsync(
+        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: dictionary, previous: previous), support: LanguageBlend.support(for: i), lead: lead, canCancel: false)
+    }
+    var raw: String?
+    var finished: String?
+    if !lead.isEmpty {
+      let seconds = Double(lead.count) / Double(SpeechEngine.rate)
+      guard let t = await transcribe(lead + audio, lead: lead.count, previous: Stitcher.withoutTail(lastRaw, seconds: seconds)), t.hasSpeech else { return }
+      if let joined = Stitcher.join(lastRaw, Cleanup.withoutInventedEnd(t.text), seconds: seconds) {
+        let (first, rest) = Stitcher.divide(joined, after: lastRaw)
+        finished = first
+        raw = rest
+      }
+    }
+    if raw == nil {
+      guard let t = await transcribe(audio, lead: 0, previous: isLast(s)), t.hasSpeech else { return }
+      raw = t.text
+    }
     // A meeting note is a record of what was said: only light cleanup, never rewriting.
     var o = CleanupConfig(i, category: .other)
     if o.level == .smart { o.level = .light }
@@ -414,16 +442,29 @@ final class MeetingRecorder: @unchecked Sendable {
     o.paragraphs = false
     o.style = .formal
     o.voiceCommands = false
-    let text = Cleanup.finish(await Cleanup.cleanChunk(t.text, o), o)
-    guard !text.isEmpty else { return }
-    setLastText(s, text)
-    let line = MeetingLine(t: t0, duration: Double(audio.count) / Double(SpeechEngine.rate), speaker: s.speaker, text: text)
+    let text = Cleanup.finish(await Cleanup.cleanChunk(raw ?? "", o), o)
+    let finishedText: String? = if let finished { Cleanup.finish(await Cleanup.cleanChunk(finished, o), o) } else { nil }
+    let end = t0 + Double(audio.count) / Double(SpeechEngine.rate)
+    s.lastAudio = audio
+    s.lastEnd = start + audio.count
+    s.lastRaw = text.isEmpty ? finished ?? "" : raw ?? ""
+    let earlier = s.lastLine
+    let line = MeetingLine(t: t0, duration: end - t0, speaker: s.speaker, text: text)
+    if !text.isEmpty {
+      s.lastLine = line.id
+      setLastText(s, text)
+    }
+    guard !text.isEmpty || finishedText?.isEmpty == false else { return }
     Store.meetings.modify { list in
       guard let n = list.firstIndex(where: { $0.id == note }) else { return }
-      list[n].lines.append(line)
+      if let finishedText, !finishedText.isEmpty, let k = list[n].lines.firstIndex(where: { $0.id == earlier }) {
+        list[n].lines[k].text = finishedText
+        if text.isEmpty { list[n].lines[k].duration = max(list[n].lines[k].duration, end - list[n].lines[k].t) }
+      }
+      if !text.isEmpty { list[n].lines.append(line) }
       list[n].lines.sort { $0.t < $1.t }
       list[n].lines = Self.removingEcho(list[n].lines)
-      list[n].seconds = max(list[n].seconds, line.t + line.duration)
+      list[n].seconds = max(list[n].seconds, end)
     }
     DispatchQueue.main.async { self.onChanged?() }
   }

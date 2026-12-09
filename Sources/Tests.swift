@@ -71,6 +71,25 @@ enum Tests {
       }
       dispatchMain()
     }
+    if arg.contains("--rydd-linjer") {
+      // Cleans up each line from standard input with the rules only: one line in, one line out.
+      Task.detached {
+        var o = CleanupConfig()
+        o.level = arg.contains("--smart") ? .smart : .light
+        o.language = value("--sprak") ?? "no"
+        if arg.contains("--skjot") {
+          // first <tab> second <tab> seconds of overlap → the joined text, or «nil»
+          while let line = readLine() {
+            let f = line.components(separatedBy: "\t")
+            print(f.count == 3 ? Stitcher.join(f[0], f[1], seconds: Double(f[2]) ?? 6) ?? "nil" : "?")
+          }
+          exit(0)
+        }
+        while let line = readLine() { print(await Cleanup.cleanUp(line, o).replacingOccurrences(of: "\n", with: "⏎")) }
+        exit(0)
+      }
+      dispatchMain()
+    }
     if let file = value("--test-flyt") {
       let language = value("--sprak")
       let model = value("--modell")
@@ -572,32 +591,28 @@ enum Tests {
       var n = 0
       while n < audio.count {
         n = min(audio.count, n + rate / 5)
-        if let k = Dictation.cutPoint(total: n, cutIndex: cutIndex, slice: { Array(audio[max(0, min($0, n))..<n]) }), k > cutIndex {
+        if let k = Dictation.cutPoint(total: n, cutIndex: cutIndex, longest: Stitcher.chunkSeconds, slice: { Array(audio[max(0, min($0, n))..<n]) }), k > cutIndex {
           chunks.append(Array(audio[cutIndex..<k]))
           cutIndex = k
         }
       }
       if cutIndex < audio.count { chunks.append(Array(audio[cutIndex...])) }
 
-      var config = CleanupConfig(i, category: .other)
-      let dictionary = Store.dictionary.value
-      config.dictionary = dictionary
-      var raw: [String] = []
-      var cleaned: [String] = []
+      let o = Session(settings: i)
+      let config = CleanupConfig(i, category: .other)
       let start = Date()
       for (number, bit) in chunks.enumerated() {
-        let prompt = Prompt.build(dictionary: dictionary, previous: raw.joined(separator: " "))
-        let t = try await SpeechEngine.shared.transcribeAsync(
-          bit, model: i.model, language: i.language, prompt: prompt, support: LanguageBlend.support(for: i))
-        print(String(format: "Bit %d: %.1f s lyd, %.2f s  tale=%@", number + 1, Double(bit.count) / Double(rate), t.elapsedSeconds, t.hasSpeech ? "yes" : "no"))
-        guard t.hasSpeech else { continue }
-        let r = await Cleanup.cleanChunk(t.text, config)
-        raw.append(t.text)
-        if !r.isEmpty { cleaned.append(r) }
-        print("  RAW:     \(t.text)")
-        print("  CLEANED: \(r)")
+        let t0 = Date()
+        await Dictation.processChunk(o, bit)
+        print(String(format: "Bit %d: %.1f s lyd, %.2f s", number + 1, Double(bit.count) / Double(rate), Date().timeIntervalSince(t0)))
+        print("  SO FAR:  \(o.rawSoFar)")
       }
-      let text = Cleanup.finish(Dictation.joinChunks(cleaned), config)
+      let t0 = Date()
+      await Dictation.finishChunks(o)
+      if let failure = o.result.2 { throw failure }
+      print(String(format: "Last cleanup: %.2f s", Date().timeIntervalSince(t0)))
+      let combined = Dictation.joinChunks(o.result.0)
+      let text = Cleanup.finish(combined, config, hints: await Cleanup.paragraphHints(combined, config))
       let used = Date().timeIntervalSince(start)
       print(String(format: "\n%d biter · %.2f s totalt · %.1f ganger sanntid", chunks.count, used, Double(audio.count) / Double(rate) / max(used, 0.001)))
       print("FINAL TEXT:\n\(text)")
@@ -813,6 +828,110 @@ enum Tests {
     check("name keeps its capital letter", Dictation.joinChunks(["Jeg snakket med", "Andreas i går."]), "Jeg snakket med Andreas i går.")
     check("empty chunks are skipped", Dictation.joinChunks(["", "  ", "Hei."]), "Hei.")
     check("line break between chunks", Dictation.joinChunks(["Hei Andreas.\n", "Takk for sist."]), "Hei Andreas.\nTakk for sist.")
+
+    // --- Chunks that hear the end of the one before ---
+    print("\nJoining overlapping chunks")
+    func stitched(_ name: String, _ a: String, _ b: String, _ expected: String?, seconds: Double = 6) {
+      check(name, Stitcher.join(a, b, seconds: seconds) ?? "nil", expected ?? "nil")
+    }
+    stitched("a sentence cut in two becomes one", "Det er der de fleste kundene kommer fra, derfor vil jeg at vi.", "kundene kommer fra, derfor vil jeg at vi starter med bildene.",
+             "Det er der de fleste kundene kommer fra, derfor vil jeg at vi starter med bildene.")
+    stitched("a guessed question mark and an invented word disappear", "Jeg tenker fem tusen kroner i uka på annonser, og at vi etter det?", "i uka på annonser, og at vi etter det øker med ti prosent.",
+             "Jeg tenker fem tusen kroner i uka på annonser, og at vi etter det øker med ti prosent.")
+    stitched("a real period stays", "Vi tar det på mandag. Det blir bra.", "på mandag. Det blir bra. Så ringer jeg deg.", "Vi tar det på mandag. Det blir bra. Så ringer jeg deg.")
+    stitched("a word misheard at the cut is corrected", "Vi må få bestilt før nyttår, ellers kommer vanene.", "få bestilt før nyttår, ellers kommer varene altfor sent.", "Vi må få bestilt før nyttår, ellers kommer varene altfor sent.")
+    stitched("nothing new was said: nothing is doubled", "Kan du sende meg tallene i dag?", "sende meg tallene i dag?", "Kan du sende meg tallene i dag?")
+    stitched("different texts are never joined", "Vi må snakke om lageret og prisene.", "Husk å ringe leverandøren i morgen.", nil)
+    stitched("a couple of words in common is not enough", "Vi må snakke om det og prisene.", "Ring Andreas om det i morgen.", nil)
+    let calm = Stitcher.settled("Første setning er ferdig. Andre setning er også ferdig. Tredje holdes igjen her. Og den siste er ikke", keep: 8)
+    check("finished sentences are split off", calm.done + " | " + calm.rest, "Første setning er ferdig. Andre setning er også ferdig. | Tredje holdes igjen her. Og den siste er ikke")
+    let takenBack = Stitcher.settled("Hei på deg. Møtet er på tirsdag. Nei vent, det er på onsdag klokka to.", keep: 5)
+    check("a correction stays with what it corrects", takenBack.done + " | " + takenBack.rest, "Hei på deg. | Møtet er på tirsdag. Nei vent, det er på onsdag klokka to.")
+    let command = Stitcher.settled("Hei Andreas. Ny linje. Takk for sist i går kveld.", keep: 4)
+    check("a voice command is not separated from the text", command.done + " | " + command.rest, " | Hei Andreas. Ny linje. Takk for sist i går kveld.")
+
+    // --- The words are the speaker's ---
+    print("\nRules that must not damage the text")
+    var light = CleanupConfig()
+    light.level = .light
+    func tidy(_ name: String, _ input: String, _ expected: String, _ dictionary: [DictionaryEntry] = []) async {
+      var o = light
+      o.dictionary = dictionary
+      check(name, await Cleanup.cleanUp(input, o), expected)
+    }
+    await tidy("dates keep the lowercase month", "Vi møtes den 3. desember klokka ti.", "Vi møtes den 3. desember klokka ti.")
+    await tidy("web addresses are left alone", "Du finner det på fonem.app og på eksempel.no i dag.", "Du finner det på fonem.app og på eksempel.no i dag.")
+    await tidy("abbreviations do not start a sentence", "Ta f.eks. den blå, ca. ti stykker osv., så ser vi.", "Ta f.eks. den blå, ca. ti stykker osv., så ser vi.")
+    await tidy("a new sentence still gets its capital letter", "det er bra. vi tar det. ikke sant? jo!", "Det er bra. Vi tar det. Ikke sant? Jo!")
+    await tidy("a pause to think is not written", "Det er der de fleste … kundene våre kommer fra, og så... må vi se.", "Det er der de fleste kundene våre kommer fra, og så må vi se.")
+    await tidy("EM is not hesitation", "Norge skal til EM, eh, neste år.", "Norge skal til EM neste år.")
+    await tidy("millimetres stay", "Den er 20 mm bred og 5mm tykk.", "Den er 20 mm bred og 5mm tykk.")
+    await tidy("a sentence of hesitation leaves no period behind", "Ja. Eh. Vi tar det i morgen.", "Ja. Vi tar det i morgen.")
+    await tidy("hesitation first leaves no period behind", "Ehm. Hei Andreas, går det bra?", "Hei Andreas, går det bra?")
+    await tidy("only hesitation gives nothing", "Ehm...", "")
+    await tidy("the comma before men stays", "Det var fint, eh, men litt dyrt.", "Det var fint, men litt dyrt.")
+    await tidy("det det handler om", "Det det handler om er at de de kjenner kommer.", "Det det handler om er at de de kjenner kommer.")
+    await tidy("a thank-you is not deleted", "Takk for at du så på saken i dag.", "Takk for at du så på saken i dag.")
+    await tidy("a short thank-you is not deleted", "Takk for meg.", "Takk for meg.")
+    await tidy("a thank-you at the end is not deleted", "Takk for meg i dag, vi ses i morgen.", "Takk for meg i dag, vi ses i morgen.")
+    await tidy("dictionary word first in a sentence", "Kassebanner må byttes ut i dag.", "Kassebanner må byttes ut i dag.", [DictionaryEntry(word: "kassebanner", replaces: "kasse banner")])
+    await tidy("dictionary word with genitive s", "Det er klavios feil, og fonems ordre.", "Det er Klaviyos feil, og Fonems ordre.", [DictionaryEntry(word: "Klaviyo", replaces: "klavio"), DictionaryEntry(word: "Fonem", replaces: "")])
+    let half = Stitcher.divide("Vi har sett på tallene. Derfor vil jeg at vi starter med bildene. Så tar vi resten.", after: "Vi har sett på tallene. Derfor vil jeg at vi.")
+    check("meetings: the half sentence is finished where it began", half.0 + " | " + half.1, "Vi har sett på tallene. Derfor vil jeg at vi starter med bildene. | Så tar vi resten.")
+    let whole = Stitcher.divide("Vi har sett på tallene. Det ser bra ut. Så tar vi resten.", after: "Vi har sett på tallene. Det ser bra ut.")
+    check("meetings: a finished sentence stays as it was", whole.0 + " | " + whole.1, "Vi har sett på tallene. Det ser bra ut. | Så tar vi resten.")
+    stitched("a sentence skipped the second time is not lost", "Vi tar møtet på mandag klokka ti. Husk å ta med alle tallene fra lageret. Og kaffe.", "Vi tar møtet på mandag klokka ti. Og kaffe til alle.", nil)
+    check("invented subtitle after the last word", Cleanup.withoutInventedEnd("Vi ses i morgen. Takk for at du så på!"), "Vi ses i morgen.")
+    check("an ordinary thank-you at the end stays", Cleanup.withoutInventedEnd("Vi ses i morgen. Takk for meg."), "Vi ses i morgen. Takk for meg.")
+    check("the context never starts with half a word", String(Prompt.build(dictionary: [], previous: String(repeating: "ordene ", count: 60)).prefix(7)), "ordene ")
+    await tidy("iPhone first in a sentence", "iPhone er bra. macOS også.", "iPhone er bra. macOS også.")
+    for right in [
+      "Jeg så så fint ut, og vi må legge til til slutt det jeg jobber på på mandag.", "Jeg vet det, det er greit for meg.", "Hvis du vil, vil jeg gjerne ta en prat.",
+      "Den som kan, kan melde seg på.", "Slik det er, er det greit.", "Det tror jeg jeg skal klare.", "De som som regel kommer, kommer i dag.", "Thank you, you're very kind.",
+      "I like it, it's great.", "Mål det i mm, ikke i cm.", "Uh-huh, that works fine.", "Det er bra, jeg mener vi bør fortsette.", "At 5 p.m., we meet again.", "Møtet er 17. mai, og 1. og 2. juledag har vi fri.",
+    ] { await tidy("words that are right stay: " + right.prefix(24), right, right) }
+    await tidy("a colon before a new line stays", "Her er lista: ny linje. Melk og brød.", "Her er lista:\nMelk og brød.")
+    await tidy("stutter at the start", "Jeg jeg tror at at det går.", "Jeg tror at det går.")
+    check("after a list comes a new line", Dictation.joinChunks(["Tre ting.\n1. Ringe.\n2. Sende.\n3. Booke møtet.", "Så tar vi ferie."]), "Tre ting.\n1. Ringe.\n2. Sende.\n3. Booke møtet.\nSå tar vi ferie.")
+    check("a date first is not a list", "\(ParagraphSplitter.isListLine("3. desember skal vi møtes")) \(ParagraphSplitter.isListLine("3. Booke møtet"))", "false true")
+    check("IT-avdelingen keeps its capitals", Paster.continued("IT-avdelingen må fikse det."), "IT-avdelingen må fikse det.")
+    check("Hans keeps its capital", Paster.continued("Hans ringer i dag."), "Hans ringer i dag.")
+    check("«I morgen» in the middle of a sentence", Paster.continued("I morgen klokka ti."), "i morgen klokka ti.")
+    check("English I in the middle of a sentence", Paster.continued("I went home.") + Paster.continued(" I'm here."), "I went home. I'm here.")
+    check("Japanese chunks are joined without a space", Dictation.joinChunks(["これはテストです。", "次の文です。"]), "これはテストです。次の文です。")
+    pasteEntry("etter et kulepunkt begynner noe nytt", "Jeg må ringe Andreas.", before: "- ", "Jeg må ringe Andreas.")
+    pasteEntry("etter en ferdig parentes begynner noe nytt", "Det er bra.", before: "(Se vedlegg.) ", "Det er bra.")
+    stitched("sentences in the opposite order are not mixed", "Vi må sende fakturaen for november til Kari. Ring henne først.", "Ring henne først. Vi må sende fakturaen for desember til Kari.", nil)
+    light.language = "fr"
+    await tidy("French keeps its space before a question mark", "Ça va ? Oui, très bien !", "Ça va ? Oui, très bien !")
+    light.language = "no"
+    await tidy("the sentence goes on after a quote", "Hun sa «kom hit!» og gikk ut igjen.", "Hun sa «kom hit!» og gikk ut igjen.")
+    await tidy("the comma after ja stays", "Ja, eh, det er greit for meg.", "Ja, det er greit for meg.")
+    await tidy("ordinals keep their commas", "Vi ble nummer 1., 2. og 3. i går.", "Vi ble nummer 1., 2. og 3. i går.")
+    await tidy("dictionary word that ends in s", "Jeg lagde to reels i går kveld.", "Jeg lagde to Reels i går kveld.", [DictionaryEntry(word: "Reels", replaces: "reel")])
+    light.level = .smart
+    await tidy("spoken numbers become a list", "Tre ting før jul. En, ringe Andreas. To, sende tilbudet. Og tre, booke møtet. Så tar vi ferie.", "Tre ting før jul.\n1. Ringe Andreas.\n2. Sende tilbudet.\n3. Booke møtet.\nSå tar vi ferie.")
+    await tidy("counting is not a list", "Jeg teller en, to, tre, og så løper vi.", "Jeg teller en, to, tre, og så løper vi.")
+    light.level = .light
+    func safe(_ name: String, _ input: String, _ out: String, _ expected: Bool) { check(name, "\(LanguageModel.isSafe(input: input, out: out))", "\(expected)") }
+    safe("guard: too much taken back is rejected", "hei maria takk for praten jeg sender tilbudet på fredag nei vent på torsdag", "Hei Maria, på torsdag.", false)
+    safe("guard: starting over may take more", "jeg sender tilbudet til dere på fredag nei vent jeg sender tilbudet på torsdag", "Jeg sender tilbudet på torsdag.", true)
+    safe("guard: «hva heter det» can be a question", "hva heter det nye produktet", "Nye produktet?", false)
+    safe("guard: the same words with punctuation", "hei andreas kommer du i morgen", "Hei Andreas, kommer du i morgen?", true)
+    safe("guard: a synonym is rejected", "vi må fikse kassen før helgen", "Vi må ordne kassen før helgen.", false)
+    safe("guard: a missing word is rejected", "jeg synes vi skal vente litt til med det", "Jeg synes vi skal vente med det.", false)
+    safe("guard: another order is rejected", "i morgen tar vi møtet", "Vi tar møtet i morgen.", false)
+    safe("guard: an added word is rejected", "send meg rapporten", "Send meg gjerne rapporten.", false)
+    safe("guard: a missing «ikke» is rejected", "vi skal ikke sende den nei vent vi venter til fredag", "Vi skal sende den, vi venter til fredag.", false)
+    safe("guard: a correction may go", "møtet er på tirsdag nei vent på onsdag klokka to", "Møtet er på onsdag klokka to.", true)
+    safe("guard: words after a correction may not go", "vi tar tirsdag nei vent onsdag og husk å ta med kake", "Vi tar onsdag.", false)
+    safe("guard: «det jeg mener» is not a correction", "det er det jeg mener vi bør gjøre", "Vi bør gjøre.", false)
+    safe("guard: «så» may not go", "hvis det regner så blir vi hjemme", "Hvis det regner, blir vi hjemme.", false)
+    safe("guard: «ikke glem det» is not a correction", "ring meg klokka to og ikke glem det", "Ikke.", false)
+    safe("guard: «what kind of» keeps its words", "what kind of car do you want", "What car do you want?", false)
+    safe("guard: hesitation may go", "vi må liksom fikse det på en måte i dag", "Vi må fikse det i dag.", true)
+    safe("guard: numbers as digits", "vi endte på to komma seks millioner", "Vi endte på 2,6 millioner.", true)
+    pasteEntry("punktum finnes allerede etter markøren", "Det er bra.", before: "Jeg tror at ", after: ".", "det er bra")
 
     let rate = SpeechEngine.rate
     // 70 s of “speech” (noise) with one second of silence at 24 s and 50 s.
@@ -1086,7 +1205,7 @@ enum Tests {
     check("a test run starts in Norwegian", "\(Settings.forNewInstall().language) \(Settings.forNewInstall().model)", "no nb-large-q5")
     check("an unknown language choice is not valid", "\(SpeechLanguage.isValid("auto")) \(SpeechLanguage.isValid("ja")) \(SpeechLanguage.isValid("xx")) \(SpeechLanguage.isValid(""))", "true true false false")
     check("the word lists apply to Norwegian, Nynorsk and English, not German", ["no", "nn", "en", "de", "es"].map { "\(SpeechLanguage.hasWordLists($0, text: "x"))" }.joined(separator: " "), "true true true false false")
-    check("auto: a short text gets the word lists", "\(SpeechLanguage.hasWordLists("auto", text: "eh ja"))", "true")
+    check("auto: a short text gets the word lists on a Norwegian or English Mac", "\(SpeechLanguage.hasWordLists("auto", text: "eh ja"))", "true")
     check("auto: German text is recognized and does not get them", "\(SpeechLanguage.hasWordLists("auto", text: "Ich habe gestern mit dem Lieferanten gesprochen, um die Muster zu bestellen."))", "false")
     check("auto: Norwegian and English text gets them", "\(SpeechLanguage.hasWordLists("auto", text: "Jeg snakket med leverandøren i går, og prøvene kommer på onsdag.")) \(SpeechLanguage.hasWordLists("auto", text: "I talked to the supplier yesterday and the samples arrive on Wednesday."))", "true true")
     check("the language model gets Norwegian rules for Norwegian, English rules for English, none for German", ["no", "nn", "en", "de"].map { "\(SpeechLanguage.instruction($0, text: "x"))" }.joined(separator: " "), "norwegian norwegian english noChange")
@@ -2355,8 +2474,8 @@ enum Tests {
       CleanupTest(input: "Jeg kommer litt senere i dag, starter rundt klokka ti.", must: ["Jeg kommer litt senere i dag, starter rundt klokka ti."]),
       CleanupTest(input: "Takk for sist! Det var veldig hyggelig, og vi må gjenta det snart.", must: ["Takk for sist!", "gjenta det snart"]),
       // Stuttering
-      CleanupTest(input: "Jeg jeg tror at at vi bør vente til til neste uke.", must: ["Jeg tror at vi bør vente til neste uke"]),
-      CleanupTest(input: "Jeg tenkte at vi kunne, at vi burde ta det i morgen i stedet.", must: ["i morgen i stedet"], mustNot: ["kunne, at vi burde"]),
+      CleanupTest(input: "Jeg jeg tror at at vi bør vente til neste uke.", must: ["Jeg tror at vi bør vente til neste uke"]),
+      CleanupTest(input: "Jeg tenkte at vi kunne, at vi burde ta det i morgen i stedet.", must: ["at vi burde ta det i morgen i stedet"]),
       CleanupTest(input: "Vi må liksom fikse checkout-flowen og på en måte kjøre flere ads på landing pagen.", must: ["checkout-flowen", "ads", "landing pagen"], mustNot: ["liksom", "annonser", "siden"]),
       CleanupTest(input: "Hei Maria, takk for en hyggelig prat i går, jeg sender tilbudet på fredag, nei vent, på torsdag.", must: ["Hei Maria", "torsdag"], mustNot: ["fredag", "\n"]),
       CleanupTest(input: "Jeg har en bil og to sykler i garasjen.", exact: "Jeg har en bil og to sykler i garasjen."),
@@ -2442,7 +2561,12 @@ enum Prompt {
       parts.append(list + ".")
     }
     let tail = previous.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !tail.isEmpty { parts.append(String(tail.suffix(200))) }
+    if !tail.isEmpty {
+      var end = tail.suffix(200)
+      // Never half a word first.
+      if end.count < tail.count, let space = end.firstIndex(where: { $0.isWhitespace }) { end = end[end.index(after: space)...] }
+      parts.append(String(end))
+    }
     return parts.joined(separator: " ")
   }
 }

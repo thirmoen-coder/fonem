@@ -357,20 +357,20 @@ final class Dictation {
     }
 
     // Send a finished chunk on when you pause.
-    if let cut = Self.cutPoint(total: n, cutIndex: o.cutIndex, slice: { self.recorder.slice(from: $0, to: n) }) {
+    if let cut = Self.cutPoint(total: n, cutIndex: o.cutIndex, longest: Stitcher.chunkSeconds, slice: { self.recorder.slice(from: $0, to: n) }) {
       enqueueChunk(o, audio: recorder.slice(from: o.cutIndex, to: cut), to: cut)
     }
   }
 
   /// Where a finished chunk can be cut while recording is running, or nil when it is too early.
-  /// After 15 seconds it is cut at the first pause, and no later than 28 seconds
+  /// After 15 seconds it is cut at the first pause, and no later than `longest` seconds
   /// where it is quietest. `slice` gives the audio from a position up to `total`.
-  static func cutPoint(total n: Int, cutIndex: Int, slice: (Int) -> [Float]) -> Int? {
+  static func cutPoint(total n: Int, cutIndex: Int, longest: Int = 28, slice: (Int) -> [Float]) -> Int? {
     let new = n - cutIndex
     guard new >= 15 * rate else { return nil }
     let tail = slice(n - rate * 6 / 10)
     if AudioLevel.rms(tail[...]) < 0.006 { return n - rate * 3 / 10 }
-    guard new >= 28 * rate else { return nil }
+    guard new >= longest * rate else { return nil }
     let win = slice(n - 4 * rate)
     return n - 4 * rate + quietestPoint(win)
   }
@@ -403,25 +403,60 @@ final class Dictation {
     }
   }
 
-  private static func processChunk(_ o: Session, _ audio: [Float]) async {
+  /// Transcribes one chunk and joins it to what has been said so far. The chunk also hears the end of the previous one,
+  /// so a sentence that was cut in two is written by a pass that heard all of it (see Stitching.swift).
+  static func processChunk(_ o: Session, _ audio: [Float]) async {
     if o.isCancelled { return }
     let i = o.settings
+    let support = LanguageBlend.support(for: i)
+    func transcribe(_ audio: [Float], lead: Int, previous: String) async throws -> Transcription {
+      try await SpeechEngine.shared.transcribeAsync(
+        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: o.dictionary, previous: previous), support: support, lead: lead, canCancel: !o.isRetry)
+    }
     do {
-      let prompt = Prompt.build(dictionary: o.dictionary, previous: o.rawSoFar)
-      let t = try await SpeechEngine.shared.transcribeAsync(
-        audio, model: i.model, language: i.language, prompt: prompt, support: LanguageBlend.support(for: i))
-      if o.isCancelled || !t.hasSpeech { return }
-      let cleaned: String
-      if o.command {
-        cleaned = Cleanup.normalize(t.text)
-      } else {
-        cleaned = await Cleanup.cleanChunk(t.text, o.chunkConfig)
+      let pending = o.pending
+      let lead = !Stitcher.canJoin(pending) ? [] : Stitcher.lead(o.previousAudio, own: audio.count)
+      o.previousAudio = audio
+      let seconds = Double(lead.count) / Double(rate)
+      var joined: String?
+      if !lead.isEmpty {
+        let t = try await transcribe(lead + audio, lead: lead.count, previous: Stitcher.withoutTail(o.rawSoFar, seconds: seconds))
+        if o.isCancelled || !t.hasSpeech { o.previousAudio = []; return }
+        joined = Stitcher.join(pending, Cleanup.withoutInventedEnd(t.text), seconds: seconds)
+        if joined == nil {
+          log("Chunk not joined: transcribed on its own")
+          // The texts themselves only in a test run, never in the log.
+          if ProcessInfo.processInfo.environment["FONEM_FEILSOK"] != nil, CommandLine.arguments.contains("--test-flyt") { print("  A: \(pending.suffix(220))\n  B: \(t.text.prefix(220))") }
+        }
       }
-      o.append(raw: t.text, cleaned: cleaned)
+      if joined == nil {
+        let t = try await transcribe(audio, lead: 0, previous: o.rawSoFar)
+        if o.isCancelled || !t.hasSpeech { o.previousAudio = []; return }
+        // Noise after the last word is often heard as a subtitle («Takk for at du så på»).
+        if !pending.isEmpty, Cleanup.isHallucination(Cleanup.normalize(t.text)) { return }
+        joined = Self.joinChunks([pending, t.text])
+      }
+      // Whole sentences nothing more will happen to are cleaned up right away.
+      let (done, rest) = Stitcher.settled(joined ?? pending, keep: Stitcher.reach(Stitcher.overlapSeconds) + 10)
+      o.pending = rest
+      await settle(o, done)
     } catch {
       log("Transcription failed: \(error.localizedDescription)")
       o.setError(error)
     }
+  }
+
+  /// The last words are in: clean up what is left.
+  static func finishChunks(_ o: Session) async {
+    let rest = o.pending
+    o.pending = ""
+    if !o.isCancelled { await settle(o, rest) }
+  }
+
+  private static func settle(_ o: Session, _ raw: String) async {
+    guard !raw.isEmpty else { return }
+    let cleaned = o.command ? Cleanup.normalize(raw) : await Cleanup.cleanChunk(raw, o.chunkConfig(so: o.rawSoFar + " " + raw))
+    o.append(raw: raw, cleaned: cleaned)
   }
 
   // MARK: Stop and paste
@@ -477,6 +512,7 @@ final class Dictation {
     let chain = o.chain
     Task.detached(priority: .userInitiated) {
       await chain?.value
+      await Self.finishChunks(o)
       // Long dictations: ask the language model where a new topic starts (it only answers with numbers).
       var hints: [String: Set<Int>] = [:]
       if !o.command, !o.isCancelled {
@@ -558,6 +594,9 @@ final class Dictation {
     }
     save(o, text: text, raw: raw.joined(separator: " "), focus: focus)
     returnToIdle()
+    if failure != nil {
+      showCard(Card(kind: .failure, heading: t("En del av teksten mangler"), text: t("Noe gikk galt underveis. Sjekk teksten før du sender den."), seconds: 7))
+    }
     if !pasted {
       showCard(Card(heading: t("Fant ikke noe tekstfelt"), text: t("Teksten er kopiert. Lim den inn med ⌘V."), seconds: 6))
     }
@@ -574,12 +613,16 @@ final class Dictation {
         out = b
         continue
       }
-      let end = out.trimmingCharacters(in: .whitespaces).last ?? "."
-      if !".!?…:\n".contains(end), let initial = b.first, initial.isUppercase {
-        let word = String(b.prefix(while: { $0.isLetter }))
-        if Paster.smallWords.contains(word.lowercased()), word != "I" { b = initial.lowercased() + b.dropFirst() }
+      // What comes after a list does not belong to the last point.
+      if ParagraphSplitter.isListLine(out.components(separatedBy: "\n").last ?? ""), out.contains("\n") {
+        out += "\n" + b
+        continue
       }
-      out += (out.hasSuffix("\n") || b.hasPrefix("\n")) ? b : " " + b
+      let end = out.trimmingCharacters(in: .whitespaces).last ?? "."
+      if !".!?…:\n".contains(end) { b = Paster.continued(b) }
+      // Chinese, Japanese and Thai have no spaces.
+      let noSpace = end.unicodeScalars.first.map { $0.value >= 0x2E80 || (0x0E00...0x0EFF).contains($0.value) } ?? false
+      out += (out.hasSuffix("\n") || b.hasPrefix("\n") || noSpace) ? b : " " + b
     }
     return out.trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -792,18 +835,18 @@ final class Dictation {
     hotkey.setSessionActive(true)
     onChanged?()
     DispatchQueue.global(qos: .userInitiated).async { new.setFocus(Paster.focus()) }
-    for bit in Self.splitUp(audio) { enqueueChunk(new, audio: bit, to: 0) }
+    for bit in Self.splitUp(audio, longest: Stitcher.chunkSeconds) { enqueueChunk(new, audio: bit, to: 0) }
     new.cutIndex = audio.count
     recordingFinished(new, audio)
   }
 
   /// Splits a long recording into chunks of under half a minute, cut where it is quietest.
-  static func splitUp(_ audio: [Float]) -> [[Float]] {
+  static func splitUp(_ audio: [Float], longest: Int = 28) -> [[Float]] {
     var chunks: [[Float]] = []
     var from = 0
-    while audio.count - from > 28 * rate {
-      let a = from + 20 * rate
-      let cut = a + quietestPoint(Array(audio[a..<(from + 28 * rate)]))
+    while audio.count - from > longest * rate {
+      let a = from + (longest - 8) * rate
+      let cut = a + quietestPoint(Array(audio[a..<(from + longest * rate)]))
       chunks.append(Array(audio[from..<cut]))
       from = cut
     }
@@ -876,11 +919,18 @@ final class Dictation {
         return
       }
       let o = Session(settings: i)
+      o.isRetry = true
       let old = Store.history.value.first { $0.id == id }
       let category = AppCategory(rawValue: old?.category ?? "") ?? .other
       o.setCategory(category, ai: old?.category == "ki")
-      for bit in Self.splitUp(audio) { await Self.processChunk(o, bit) }
-      let (chunks, raw, _) = o.result
+      for bit in Self.splitUp(audio, longest: Stitcher.chunkSeconds) { await Self.processChunk(o, bit) }
+      await Self.finishChunks(o)
+      let (chunks, raw, failure) = o.result
+      // A part that failed would leave a hole. Then the old text is better.
+      guard failure == nil else {
+        await MainActor.run { done(nil) }
+        return
+      }
       var config = CleanupConfig(i, category: category)
       if old?.category == "ki" { config.style = .formal }
       let combined = Self.joinChunks(chunks)
@@ -997,6 +1047,7 @@ final class Session: @unchecked Sendable {
   private var _cancelled = false
   private var _chunks: [String] = []
   private var _raw: [String] = []
+  private var _pending = ""
   private var _failure: Error?
   private var _category: AppCategory = .other
   private var _ai = false
@@ -1023,17 +1074,32 @@ final class Session: @unchecked Sendable {
     lock.unlock()
   }
 
-  var rawSoFar: String { lock.lock(); defer { lock.unlock() }; return _raw.joined(separator: " ") }
+  /// Raw text the next chunk may still change: the last sentences, and the one that is not finished.
+  var pending: String {
+    get { lock.lock(); defer { lock.unlock() }; return _pending }
+    set { lock.lock(); _pending = newValue; lock.unlock() }
+  }
+  /// The audio of the chunk before (used only by the work queue, one chunk at a time).
+  var previousAudio: [Float] = []
+  /// An old recording that is transcribed again. It is not stopped by what happens to a new dictation.
+  var isRetry = false
+
+  var rawSoFar: String {
+    lock.lock()
+    defer { lock.unlock() }
+    return (_raw + (_pending.isEmpty ? [] : [_pending])).joined(separator: " ")
+  }
   var result: ([String], [String], Error?) { lock.lock(); defer { lock.unlock() }; return (_chunks, _raw, _failure) }
 
   /// The setup for cleaning up one chunk. The tone is applied at the end, once the whole text has been joined.
-  var chunkConfig: CleanupConfig {
+  func chunkConfig(so far: String) -> CleanupConfig {
     lock.lock()
     let k = _category
     let ai = _ai
     lock.unlock()
     var o = CleanupConfig(settings, category: k)
     o.dictionary = dictionary
+    o.sample = String(far.suffix(1200))
     // AI chats and terminals get the text as it was said, only lightly cleaned up.
     if ai, o.level == .smart { o.level = .light }
     return o

@@ -49,3 +49,5 @@
 
 /* Siste diktering */
 "Ingen diktering å lime inn ennå" = "No dictation to paste yet";
+"En del av teksten mangler" = "Part of the text is missing";
+"Noe gikk galt underveis. Sjekk teksten før du sender den." = "Something went wrong along the way. Check the text before you send it.";

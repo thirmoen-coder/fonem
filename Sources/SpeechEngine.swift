@@ -131,10 +131,10 @@ final class SpeechEngine: @unchecked Sendable {
   private func setStatus(_ id: String?) { statusLock.lock(); loadedNow = id; statusLock.unlock() }
 
   /// Like `transcribe`, but without blocking the calling thread.
-  func transcribeAsync(_ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil) async throws -> Transcription {
+  func transcribeAsync(_ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil, lead: Int = 0, canCancel: Bool = true) async throws -> Transcription {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
-        do { continuation.resume(returning: try self.transcribe(audio, model: model, language: language, prompt: prompt, beams: beams, support: support)) }
+        do { continuation.resume(returning: try self.transcribe(audio, model: model, language: language, prompt: prompt, beams: beams, support: support, lead: lead, canCancel: canCancel)) }
         catch { continuation.resume(throwing: error) }
       }
     }
@@ -197,23 +197,36 @@ final class SpeechEngine: @unchecked Sendable {
   }
 
   /// Asks a running transcription to stop.
-  func cancel() { cancelFlag.pointee = true }
+  /// A meeting, or an old recording that is run again, is left alone.
+  func cancel() {
+    statusLock.lock()
+    defer { statusLock.unlock() }
+    if mayCancel { cancelFlag.pointee = true }
+  }
+  private var mayCancel = false
 
   /// Transcribes audio (16 kHz mono). Blocks until it is done.
   /// With `support`, a multilingual model listens to the same audio, and English words
   /// the Norwegian model got wrong are taken from it (see LanguageBlend).
   func transcribe(
-    _ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil
+    _ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil, lead: Int = 0, canCancel: Bool = true
   ) throws -> Transcription {
     try ko.sync {
       let start = Date()
       try ensureLoaded(model)
       lastUsed = Date()
+      statusLock.lock()
       cancelFlag.pointee = false
+      mayCancel = canCancel
+      statusLock.unlock()
+      defer { statusLock.lock(); mayCancel = false; statusLock.unlock() }
       let audioSec = Double(audio.count) / Double(Self.rate)
       func isBlank() -> Transcription {
         Transcription(text: "", hasSpeech: false, audioSeconds: audioSec, elapsedSeconds: Date().timeIntervalSince(start))
       }
+
+      // The first `lead` samples have been transcribed before. If nothing was said after them, there is nothing new.
+      if lead > 0, lead < audio.count, speechOnly(Array(audio[lead...])) == nil { return isBlank() }
 
       // 1) Find the speech. Without speech the model must not be allowed to guess (it makes
       //    up «Takk for at du så på» (Thanks for watching) from silence).

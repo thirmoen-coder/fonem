@@ -157,6 +157,9 @@ enum LanguageBlend {
     // Words from the user's own dictionary always stay.
     guard !aKeys.contains(where: protectedWords.contains) else { return false }
 
+    // «en kustommer som» is not «customers»: the small words around it would be lost.
+    guard a.count == b.count || !aKeys.contains(where: Paster.smallWords.contains) else { return false }
+
     // The two must sound alike. Cheapest check first.
     let x = phonetic(aKeys.joined()), y = phonetic(bKeys.joined())
     guard Double(distance(x, y)) <= rules.similarity * Double(max(x.count, y.count)) else { return false }

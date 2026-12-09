@@ -26,10 +26,14 @@ enum ParagraphSplitter {
     return out
   }
 
+  /// «1. Ringe Andreas», but not «3. desember skal vi møtes».
+  static func isListLine(_ line: String) -> Bool {
+    Cleanup.exists(line, #"^\s*(?:\d{1,2}[.)]\s(?!\s*(?:januar|februar|mars|april|mai|juni|juli|august|september|oktober|november|desember|juledag|plass|klasse|etasje|trinn|gang)(?![\p{L}]))|[-•]\s)"#)
+  }
+
   private static func canSplit(_ lines: [String], _ n: Int) -> Bool {
-    let list = #"^\s*(?:\d+[.)]|[-•])\s"#
-    if Cleanup.exists(lines[n], list) { return false }
-    if n + 1 < lines.count, Cleanup.exists(lines[n + 1], list) { return false }
+    if isListLine(lines[n]) { return false }
+    if n + 1 < lines.count, isListLine(lines[n + 1]) { return false }
     return !lines[n].trimmingCharacters(in: .whitespaces).isEmpty
   }
 
@@ -74,10 +78,11 @@ enum ParagraphSplitter {
 
   // MARK: Sentences
 
-  private static let abbreviations: Set<String> = [
+  static let abbreviations: Set<String> = [
     "f.eks.", "bl.a.", "dvs.", "ca.", "kl.", "nr.", "evt.", "inkl.", "ekskl.", "mrd.", "mill.", "tlf.", "pga.", "mht.", "ift.",
     "jf.", "o.l.", "m.m.", "mv.", "m.a.o.", "t.o.m.", "f.o.m.", "st.", "gt.", "vs.", "etc.", "e.g.", "i.e.", "mr.", "mrs.", "ms.",
     "dr.", "prof.", "no.", "approx.", "inc.", "ltd.", "co.",
+    "kr.", "maks.", "hr.", "fr.", "kap.", "pkt.", "p.m.", "a.m.", "u.s.", "o.s.v.",
   ]
 
   /// Splits one line into sentences. Abbreviations and initials do not split.

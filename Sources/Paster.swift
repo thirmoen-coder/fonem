@@ -99,8 +99,31 @@ enum Paster {
     "kan", "skal", "vil", "må", "bør", "har", "er", "var", "blir", "på", "i", "til", "med", "fra", "av", "om", "en", "et", "ei",
     "ikke", "også", "eller", "da", "der", "her", "dette", "disse", "min", "din", "vår", "hva", "hvor", "hvordan",
     "the", "and", "but", "so", "or", "a", "an", "we", "you", "it", "they", "he", "she", "is", "are", "was", "to", "of", "in",
-    "on", "for", "with", "that", "this", "if", "when", "because", "can", "will", "should", "not", "also",
+    "on", "for", "with", "that", "this", "if", "when", "because", "can", "should", "not", "also",
+    "mitt", "mine", "ditt", "dine", "vårt", "våre", "hennes", "deres", "meg", "deg", "seg", "oss", "dem", "noe", "noen", "ingen", "alle", "alt",
+    "mye", "mange", "mer", "mest", "bare", "nå", "etter", "før", "over", "under", "ved", "uten", "mot", "mellom", "hos", "enn", "hvem", "hvorfor",
+    "hvilken", "hvilke", "siden", "selv", "kunne", "skulle", "ville", "måtte", "burde", "hadde", "ble", "være", "vært", "derfor", "dermed", "altså",
+    "kanskje", "egentlig", "faktisk", "fortsatt", "veldig", "litt", "helt", "ellers", "samtidig", "dersom", "mens", "inn", "ut", "opp", "ned",
+    "får", "fikk", "gjør", "går", "kommer", "bruker", "tror", "synes", "mener", "å",
+    "there", "their", "our", "my", "your", "which", "while", "then", "than", "from", "at", "by", "as", "be", "been", "have", "has", "had", "do", "does", "would", "could",
   ]
+
+  /// The text as it looks in the middle of a sentence: a small word gets a lowercase first letter.
+  /// Names («Hans»), abbreviations («IT-avdelingen») and the English “I” keep their capital.
+  static func continued(_ text: String) -> String {
+    guard let initial = text.first, initial.isUppercase else { return text }
+    let first = String(text.prefix(while: { $0.isLetter }))
+    let rest = text.dropFirst(first.count)
+    guard smallWords.contains(first.lowercased()), first.dropFirst().allSatisfy(\.isLowercase) else { return text }
+    if first == "I" {
+      // “I will”, “I'm” — but «I morgen», «I dag».
+      guard let space = rest.first, space.isWhitespace else { return text }
+      let next = String(rest.drop(while: { $0.isWhitespace }).prefix(while: { $0.isLetter })).lowercased()
+      let english: Set<String> = ["am", "was", "do", "did", "had", "have", "can", "see", "need", "want", "got", "get", "think", "know", "will", "would", "like", "love", "just", "also", "really", "mean", "guess", "hope", "send", "let", "put", "ring", "bring", "went", "say", "said"]
+      guard next.count >= 2, !english.contains(next), LanguageBlend.isNorwegian(next) else { return text }
+    }
+    return initial.lowercased() + text.dropFirst()
+  }
 
   /// A space in front, a lowercase first letter mid-sentence, and no period when the sentence continues after the cursor.
   static func adapt(_ text: String, to f: FocusInfo, spaceAfter: Bool) -> String {
@@ -118,14 +141,10 @@ enum Paster {
       // Empty field or new line: capital first letter, no space in front.
     } else {
       let lastChar = trimmed.last!
-      let newSentence = ".!?:".contains(lastChar) || lastChar == "…"
-      if !newSentence, let initial = t.first, initial.isUppercase {
-        let firstWord = String(t.prefix(while: { $0.isLetter }))
-        // Only words that are certainly not proper nouns get a lowercase letter.
-        if smallWords.contains(firstWord.lowercased()), firstWord != "I" {
-          t = initial.lowercased() + t.dropFirst()
-        }
-      }
+      // After a bullet, a prompt («❯», «%») or a finished quote something new begins.
+      let closed = trimmed.reversed().drop(while: { "\"»”)]'".contains($0) }).first ?? lastChar
+      let bullet = trimmed.count == 1 && !lastChar.isLetter && !lastChar.isNumber && !"([{«\"".contains(lastChar) || "❯%$>#•*+".contains(lastChar)
+      if !".!?:…".contains(closed), !bullet { t = continued(t) }
       if let prevChar = lastLine.last, !prevChar.isWhitespace, !"([{«\"'/-–".contains(prevChar) { t = " " + t }
     }
 
@@ -134,6 +153,8 @@ enum Paster {
     if let next = afterTrimmed.first, next.isLetter, next.isLowercase, t.hasSuffix("."), !t.hasSuffix("..."), !t.contains("\n") {
       t = String(t.dropLast())
     }
+    // Already punctuation after the cursor: one is enough.
+    if let next = after.first, ".!?,;:".contains(next), t.hasSuffix("."), !t.hasSuffix("...") { t = String(t.dropLast()) }
     if let next = after.first, !next.isWhitespace, !".,!?;:)]}»".contains(next), !t.hasSuffix(" "), !t.hasSuffix("\n") {
       t += " "
     }

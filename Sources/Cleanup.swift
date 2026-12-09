@@ -26,6 +26,7 @@ struct CleanupConfig {
   var snippets: [Snippet] = []
   var paragraphs = true                 // split long dictations into paragraphs
   var category: AppCategory = .other
+  var sample = ""                       // the dictation so far, to tell which language it is in
 
   init() {}
 
@@ -59,26 +60,55 @@ enum Cleanup {
     guard o.level != .off else { return t }
 
     // The word lists are Norwegian and English. In other languages only sounds that are hesitation everywhere are removed.
-    let wordLists = SpeechLanguage.hasWordLists(o.language, text: t)
+    // A short piece says little about its language, so everything said so far is considered.
+    let wordLists = SpeechLanguage.hasWordLists(o.language, text: o.sample.isEmpty ? t : o.sample)
     if o.removeFillerWords { t = wordLists ? removeFillerWords(t) : removeHesitations(t) }
     if wordLists { t = removeStutters(t) }
+    t = removePauseMarks(t)
     if o.voiceCommands { t = applyVoiceCommands(t) }
-    t = tidyUp(t)
+    t = tidyUp(t, french: o.language == "fr" || (o.language == SpeechLanguage.auto && SpeechLanguage.guess(t) == "fr"))
+    if wordLists, o.level == .smart { t = t.components(separatedBy: "\n").map(spokenList).joined(separator: "\n") }
 
     if o.level == .smart, wordLists, LanguageModel.isAvailable {
       // Each paragraph on its own, so the line breaks the speaker asked for stay untouched.
       var paragraphs: [String] = []
       for divide in t.components(separatedBy: "\n") {
-        if !needsSmart(divide) { paragraphs.append(divide); continue }
-        if let cleaned = await LanguageModel.cleanUp(divide, language: o.language) {
-          paragraphs.append(cleaned)
-        } else {
-          paragraphs.append(divide)
-        }
+        if !needsSmart(divide) || ParagraphSplitter.isListLine(divide) { paragraphs.append(divide); continue }
+        paragraphs.append(await smart(divide, language: o.language))
       }
       t = paragraphs.joined(separator: "\n")
     }
     return t
+  }
+
+  /// Sends only the sentences that need it to the language model, with the sentence in front of them when the speaker
+  /// is taking something back. The rest goes through untouched, and the answer comes sooner.
+  static func smart(_ line: String, language: String) async -> String {
+    func ask(_ s: String) async -> String { await LanguageModel.cleanUp(s, language: language) ?? s }
+    if exists(line, listMarkers) { return await ask(line) }
+    let s = ParagraphSplitter.sentences(line)
+    var needs = s.map(needsSmart)
+    for k in s.indices where k > 0 {
+      if hasCorrection(s[k]), exists(s[k], #"^(?:nei|eller|stryk|glem|unnskyld|no|or|scratch|never|sorry)(?![\p{L}])"#) { needs[k] = true; needs[k - 1] = true }
+    }
+    // Something that only shows across the sentences.
+    guard needs.contains(true) else { return await ask(line) }
+    var out: [String] = []
+    var k = 0
+    while k < s.count {
+      var end = k + 1
+      while end < s.count, needs[end] == needs[k] { end += 1 }
+      let part = s[k..<end].joined(separator: " ")
+      out.append(needs[k] ? await ask(part) : part)
+      k = end
+    }
+    // A list from the model gets lines of its own.
+    var text = ""
+    for part in out {
+      let breakLine = part.contains("\n") || text.contains("\n") && ParagraphSplitter.isListLine(text.components(separatedBy: "\n").last ?? "")
+      text += (text.isEmpty ? "" : breakLine && ParagraphSplitter.isListLine(part) || breakLine && !part.contains("\n") ? "\n" : " ") + part
+    }
+    return text
   }
 
   /// Last step on the whole text: dictionary, snippets, tone.
@@ -130,9 +160,25 @@ enum Cleanup {
     "eller nei", "eller faktisk", "unnskyld, jeg mente", "jeg mente",
     "no wait", "no, wait", "i mean", "scratch that", "never mind", "or rather", "actually",
   ]
-  private static let hesitationPhrases = [
-    "liksom", "på en måte", "holdt på å si", "hva heter det", "ikke sant", "på en eller annen måte", "sånn derre",
-    "you know", "kind of", "sort of", "like,",
+  /// These are just as often ordinary speech («Møtet var bra, jeg mener vi bør fortsette»).
+  /// They only count as a correction after «eller», «nei», “or” or “no”.
+  static let weakCorrections: Set<String> = ["jeg mener", "jeg mente", "i mean", "actually"]
+  static let takeBackWhole: Set<String> = ["stryk det", "glem det", "scratch that", "never mind"]
+
+  static func hasCorrection(_ s: String) -> Bool {
+    let t = s.lowercased()
+    return corrections.contains { r in
+      guard t.contains(r) else { return false }
+      if weakCorrections.contains(r) { return exists(t, #"(?:eller|nei|or|no|sorry|unnskyld),?\s+"# + r + #"(?![\p{L}])"#) }
+      // «Glem det.» on its own, not «ikke glem det».
+      if takeBackWhole.contains(r) { return exists(t, #"(?:^|[.,!?–—]\s*)"# + r + #"\s*(?:[.,!?–—]|$)"#) }
+      return true
+    }
+  }
+
+  static let hesitationPhrases = [
+    "liksom", "på en måte", "holdt på å si", ", hva heter det", "sånn derre",
+    ", you know", "like,",
   ]
   private static let listMarkers = #"(?<![\p{L}\p{N}])(?:for det første|for det andre|punkt (?:en|ett|to|tre|1|2|3)|nummer (?:en|ett|to|tre|1|2|3)|first(?:ly)?,|second(?:ly)?,|number (?:one|two|three))(?![\p{L}\p{N}])"#
   private static let enumerationPattern = #"(?<![\p{L}\p{N}])(?:en|ett|one)[,.:]?\s.{3,200}?(?<![\p{L}\p{N}])(?:to|two)[,.:]?\s.{3,200}?(?:(?<![\p{L}\p{N}])(?:tre|three)[,.:]?\s)?"#
@@ -143,7 +189,7 @@ enum Cleanup {
   static func needsSmart(_ s: String) -> Bool {
     guard wordCount(s) >= 4 else { return false }
     let t = s.lowercased()
-    for r in corrections where t.contains(r) { return true }
+    if hasCorrection(t) { return true }
     for n in hesitationPhrases where t.contains(n) { return true }
     if exists(t, listMarkers) { return true }
     // «en … to …» (one … two …) as separate items (after punctuation or at the start), not «en bil og to sykler».
@@ -182,21 +228,46 @@ enum Cleanup {
   static func isHallucination(_ s: String) -> Bool {
     let t = s.lowercased().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
     if t.isEmpty { return true }
-    let known = [
-      "takk for at du så på", "takk for at dere så på", "takk for at du ser på", "takk for meg",
-      "undertekster av", "teksting av", "tekstet av", "norsk tekst", "oversatt av",
-      "thank you for watching", "thanks for watching", "subtitles by", "amara.org",
-      "sett inn tekst her", "ai-media",
+    // Whole sentences: only when nothing else was said. «Takk for at du så på saken» is something people write.
+    let whole = [
+      "takk for at du så på", "takk for at dere så på", "takk for at du ser på", "takk for at du så på videoen", "takk for at dere så på videoen",
+      "norsk tekst", "thank you for watching", "thanks for watching", "thank you for watching this video",
     ]
-    for k in known where t.hasPrefix(k) || t == k { return wordCount(t) <= 8 }
-    return false
+    if whole.contains(t) { return true }
+    let credits = ["undertekster av", "teksting av", "tekstet av", "norsk tekst:", "oversatt av", "subtitles by", "amara.org", "ai-media"]
+    return credits.contains { t.hasPrefix($0) } && wordCount(t) <= 6
   }
 
-  private static let fillerWords = #"(?<![\p{L}\p{N}])(?:e+h+m*|e+m+|ø+h+m*|æ+h+m*|a+h+m+|h+m+|m{2,}|u+h+m*|u+m+)(?![\p{L}\p{N}])"#
+  /// The text without a subtitle the speech model made up from the noise after the last word.
+  static func withoutInventedEnd(_ s: String) -> String {
+    var all = ParagraphSplitter.sentences(s)
+    while all.count > 1, let end = all.last?.lowercased().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)),
+      isHallucination(end)
+    {
+      all.removeLast()
+    }
+    return all.joined(separator: " ")
+  }
 
-  static func removeFillerWords(_ s: String) -> String {
-    // The filler word with comma and spaces around it: «, eh,» → «,»  ·  «Eh, jeg» → «jeg»
-    var t = replace(s, #"\s*,?\s*"# + fillerWords + #"\s*(?:\.\.\.|…)?\s*,?"#, " ", caseInsensitive: true)
+  // «Uh-huh» is an answer, and «mm» alone is hesitation only where a clause starts («i mm» is millimetres).
+  private static let fillerWords = #"(?<![\p{L}\p{N}-])(?:e+h+m*|e+m+|ø+h+m*|æ+h+m*|a+h+m+|h+m+|m{3,}|(?<=^|[.,!?…]\s)mm|u+h+m*|u+m+)(?![\p{L}\p{N}-])"#
+
+  static func removeFillerWords(_ s: String) -> String { remove(fillerWords, from: s) }
+
+  /// Takes out the sounds in `pattern`, with the comma and the spaces around them: «, eh,» → « »  ·  «Eh, jeg» → «jeg».
+  private static func remove(_ pattern: String, from s: String) -> String {
+    // Abbreviations are not hesitation: «EM i fotball», «HM Kongen», «20 mm».
+    let guardMark = "\u{E000}"
+    var t = replaceMatches(s, #"(?:(?<=\d)\s*mm(?![\p{L}\p{N}]))|(?<![\p{L}\p{N}])\p{Lu}{2,}(?![\p{L}\p{N}])"#) { word, _ in
+      word.map { String($0) }.joined(separator: guardMark) + guardMark
+    }
+    // A whole sentence of nothing else: «Ja. Eh. Nei.» → «Ja. Nei.»
+    t = replace(t, #"(^|[.!?…]\s+)(?:"# + pattern + #"\s*(?:[.!?…,]+\s*|$))+"#, "$1", caseInsensitive: true)
+    // The comma in front of «men» and «fordi» belongs to the sentence.
+    t = replace(t, #"\s*,\s*"# + pattern + #"\s*,\s*(?=(?:men|fordi|selv om|så|kan du|kunne du|vil du|but|because|can you|could you)(?![\p{L}]))"#, ", ", caseInsensitive: true)
+    t = replace(t, #"(?<![\p{L}\p{N}])(ja|nei|jo|joda|hei|ok|okei|takk|yes|no|yeah|hi|hello|okay)\s*,\s*"# + pattern + #"\s*,\s*"#, "$1, ", caseInsensitive: true)
+    t = replace(t, #"\s*,?\s*"# + pattern + #"\s*(?:\.\.\.|…)?\s*,?"#, " ", caseInsensitive: true)
+    t = t.replacingOccurrences(of: guardMark, with: "")
     t = replace(t, #"[ \t]+"#, " ")
     return t.trimmingCharacters(in: .whitespaces)
   }
@@ -205,16 +276,22 @@ enum Cleanup {
   /// Used when dictating in a language other than Norwegian and English, where «um» and «em» can be ordinary words.
   private static let hesitation = #"(?<![\p{L}\p{N}])(?:h+m+|m{3,}|e+h+m+|u+h+m+|ä+h+m*|ö+h+m*|e+u+h+)(?![\p{L}\p{N}])"#
 
-  static func removeHesitations(_ s: String) -> String {
-    var t = replace(s, #"\s*,?\s*"# + hesitation + #"\s*(?:\.\.\.|…)?\s*,?"#, " ", caseInsensitive: true)
-    t = replace(t, #"[ \t]+"#, " ")
-    return t.trimmingCharacters(in: .whitespaces)
+  static func removeHesitations(_ s: String) -> String { remove(hesitation, from: s) }
+
+  /// «at at vi» → «at vi». Only words that are never right twice in a row, and never across a comma:
+  /// «Jeg vet det, det er greit», «hvis du vil, vil jeg gjerne», «det så så fint ut», «legge til til slutt», «what it is is»
+  /// are whole sentences, and a word too many is better than a word too few.
+  static func removeStutters(_ s: String) -> String {
+    var t = replace(s, #"(?<![\p{L}\p{N}'’-])(og|at|å|et|the|and|of)(?:\s+\1)+(?![\p{L}\p{N}'’-])"#, "$1", caseInsensitive: true)
+    // «Det tror jeg jeg kan» is right. «Jeg jeg tror» at the start is not.
+    t = replace(t, #"(^|[.,!?;:–]\s+|\n)(jeg|vi|du|I|we)(?:\s+\2)+(?![\p{L}\p{N}'’-])"#, "$1$2", caseInsensitive: true)
+    return t
   }
 
-  /// «jeg jeg tror» → «jeg tror». Only short words, so «ja ja» and «veldig veldig» survive.
-  static func removeStutters(_ s: String) -> String {
-    let minorWords = "jeg|vi|du|de|det|den|og|at|som|i|på|er|har|kan|skal|vil|men|så|for|til|med|en|et|å|the|i|and|to|a|of|we|you|it|is|that"
-    return replace(s, #"(?<![\p{L}\p{N}])("# + minorWords + #")(?:,?\s+\1)+(?![\p{L}\p{N}])"#, "$1", caseInsensitive: true)
+  /// The speech model writes «…» where the speaker paused to think: «de fleste … kundene» → «de fleste kundene».
+  /// Only when the sentence goes on afterwards.
+  static func removePauseMarks(_ s: String) -> String {
+    replace(s, #"(?<=[\p{L}\p{N},])\s*(?:…|\.{3,})\s*(?=[\p{Ll}\d])"#, " ")
   }
 
   /// «ny linje» and «nytt avsnitt» when they stand on their own (a separate sentence or clause).
@@ -234,7 +311,7 @@ enum Cleanup {
         out += ns.substring(with: NSRange(location: pos, length: m.range.location - pos))
         // Keep a period/question mark before it, but not a comma.
         let before = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
-        if before == "." || before == "!" || before == "?" || before == "…" { out += before }
+        if [".", "!", "?", "…", ":"].contains(before) { out += before }
         out += shift
         pos = m.range.location + m.range.length
       }
@@ -244,17 +321,61 @@ enum Cleanup {
     return t
   }
 
+  /// «Tre ting. En, ringe Andreas. To, sende tilbudet. Og tre, booke møtet.» → a numbered list. The words are the same,
+  /// only the spoken numbers become digits. At least three points, or two when the speaker said there were two.
+  static func spokenList(_ line: String) -> String {
+    let numbers = [["en", "ett", "one"], ["to", "two"], ["tre", "three"], ["fire", "four"], ["fem", "five"], ["seks", "six"], ["sju", "syv", "seven"]]
+    let ns = line as NSString
+    var found: [NSRange] = []
+    var from = 0
+    for words in numbers {
+      let pattern = #"(?:^|(?<=[.!?:;,]))\s*(?:(?:og|and)\s+)?(?:(?:nummer|punkt|number)\s+)?(?:"# + words.joined(separator: "|") + #")[,.:]\s+"#
+      guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+        let m = re.firstMatch(in: line, range: NSRange(location: from, length: ns.length - from))
+      else { break }
+      found.append(m.range)
+      from = m.range.location + m.range.length
+    }
+    let intro = found.first.map { ns.substring(to: $0.location).trimmingCharacters(in: .whitespaces) } ?? ""
+    guard found.count >= 3 || (found.count == 2 && exists(intro, #"(?:to|two) (?:ting|punkter|saker|spørsmål|things|points|questions)"#)) else { return line }
+
+    var items: [String] = []
+    var rest = ""
+    for (k, r) in found.enumerated() {
+      let start = r.location + r.length
+      let end = k + 1 < found.count ? found[k + 1].location : ns.length
+      var item = ns.substring(with: NSRange(location: start, length: end - start)).trimmingCharacters(in: .whitespaces)
+      if k == found.count - 1 {
+        // The last point is one sentence. What follows is ordinary text again.
+        let s = ParagraphSplitter.sentences(item)
+        item = s.first ?? item
+        rest = s.dropFirst().joined(separator: " ")
+      }
+      item = item.trimmingCharacters(in: CharacterSet(charactersIn: " ,;"))
+      guard wordCount(item) >= 2 else { return line }
+      items.append("\(k + 1). " + item.prefix(1).uppercased() + item.dropFirst())
+    }
+    return ([intro] + items + [rest]).filter { !$0.isEmpty }.joined(separator: "\n")
+  }
+
   /// Tidies up after the rules: spaces before punctuation, doubled punctuation, capital letter at the start of sentences.
-  static func tidyUp(_ s: String) -> String {
+  static func tidyUp(_ s: String, french: Bool = false) -> String {
     var lines: [String] = []
     for line in s.components(separatedBy: "\n") {
       var t = line
       t = replace(t, #"[ \t]+"#, " ")
-      t = replace(t, #"\s+([,.!?;:])"#, "$1")
+      // «.env», «:)» and «:30» keep their space.
+      // In French there is a space before «?», «!», «;» and «:».
+      t = replace(t, french ? #"\s+([,.](?![\p{L}\p{N}]))"# : #"\s+([,!?;]|[.:](?![\p{L}\p{N})]))"#, "$1")
       t = replace(t, #",(?:\s*,)+"#, ",")
-      t = replace(t, #"([.!?])\s*,"#, "$1")
+      // «Hva?, sa han» → «Hva? sa han», but «osv.,», «p.m.,» and «1.,» keep their comma.
+      t = replaceMatches(t, #"\S*[.!?]\s*,"#) { found, _ in
+        let word = String(found.dropLast()).trimmingCharacters(in: .whitespaces).lowercased()
+        let short = word.hasSuffix(".") && (word.dropLast().contains(".") || word.dropLast().last?.isNumber == true || word == "osv." || ParagraphSplitter.abbreviations.contains(word))
+        return short ? found : String(found.dropLast()).trimmingCharacters(in: .whitespaces)
+      }
       t = replace(t, #"^[\s,;:]+"#, "")
-      t = replace(t, #"[\s,;:]+$"#, "")
+      t = replace(t, #"[\s,;]+$"#, "")
       t = t.trimmingCharacters(in: .whitespaces)
       lines.append(capitalizeSentences(t))
     }
@@ -268,19 +389,45 @@ enum Cleanup {
     return out.joined(separator: "\n")
   }
 
+  /// A capital letter after a period, but not inside «fonem.app», and not after «f.eks.», «3.» (3. desember) or «…».
+  /// There the capital letter is already right or wrong from the speech model, and a guess would only ruin it.
   static func capitalizeSentences(_ s: String) -> String {
-    guard !s.isEmpty else { return s }
+    let chars = Array(s)
     var out = ""
-    var newSentence = true
-    for chars in s {
-      if newSentence, chars.isLetter {
-        out += String(chars).uppercased()
+    out.reserveCapacity(s.count)
+    var newSentence = true       // the next letter starts a sentence
+    var afterMark = false        // right after «.», «!» or «?»
+    var wordStart = 0
+    for (n, c) in chars.enumerated() {
+      if c.isWhitespace {
+        if afterMark { newSentence = true }
+        afterMark = false
+        wordStart = n + 1
+      } else if newSentence, c.isLetter {
+        // «iPhone», «fonem.app», «post@fonem.app»: a name or an address with its own spelling.
+        let word = chars[n...].prefix(while: { !$0.isWhitespace })
+        let core = word.drop(while: { !$0.isLetter }).reversed().drop(while: { !($0.isLetter || $0.isNumber) }).reversed()
+        let own = core.dropFirst().contains(where: { $0.isUppercase }) && core.contains(where: { $0.isLowercase })
+        let address = core.contains("@") || core.indices.dropFirst().dropLast().contains { core[$0] == "." && core[core.index(after: $0)].isLetter && core[core.index(before: $0)].isLetter }
+        out += own || (address && !ParagraphSplitter.abbreviations.contains(String(word).lowercased())) ? String(c) : String(c).uppercased()
         newSentence = false
-      } else {
-        out.append(chars)
-        if chars == "." || chars == "!" || chars == "?" { newSentence = true }
-        else if !chars.isWhitespace && chars != "\"" && chars != "«" && chars != "(" { newSentence = false }
+        continue
+      } else if c == "!" || c == "?" {
+        afterMark = true
+      } else if c == "." {
+        let word = String(chars[wordStart...n]).lowercased()
+        let ellipsis = word.hasSuffix("...")
+        let number = word.dropLast().allSatisfy { $0.isNumber } && word.count > 1
+        let initial = word.count == 2 && word.first?.isLetter == true
+        afterMark = !(ellipsis || number || initial || ParagraphSplitter.abbreviations.contains(word) || ["osv.", "kr.", "maks.", "min.", "tirs.", "ons.", "tors.", "fre.", "lør.", "søn."].contains(word))
+      } else if "\"»”".contains(c) {
+        // «Kom hit!» ropte hun: the sentence may go on after the quote.
+        afterMark = false
+      } else if c != ")" {
+        afterMark = false
+        if !"\"«“(".contains(c) { newSentence = false }
       }
+      out.append(c)
     }
     return out
   }
@@ -296,8 +443,16 @@ enum Cleanup {
       variants.append(correct)  // right word with wrong upper/lower case
       // Longest first, so «klavio flow» matches before «klavio».
       for v in variants.sorted(by: { $0.count > $1.count }) {
-        let m = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: v) + #"(?![\p{L}\p{N}])"#
-        t = replace(t, m, NSRegularExpression.escapedTemplate(for: correct), caseInsensitive: true)
+        // «Fonems»: the word with a genitive s is the same word.
+        let genitive = v.count >= 4 && v.last?.isLetter == true && v.last?.lowercased() != "s" && correct.last?.isLetter == true
+        let m = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: v) + (genitive ? "(s?)" : "()") + #"(?![\p{L}\p{N}])"#
+        let plain = correct.allSatisfy { !$0.isUppercase }
+        t = replaceMatches(t, m, caseInsensitive: true) { found, before in
+          let word = correct + (genitive && found.count == v.count + 1 && correct.last?.lowercased() != "s" ? "s" : "")
+          // A word written in lowercase still gets a capital letter at the start of a sentence.
+          let opens = before.isEmpty || exists(before, #"(?:[.!?…]["»”)]*\s+|\n\s*)["«“(]*$"#)
+          return plain && opens && found.first?.isUppercase == true ? word.prefix(1).uppercased() + word.dropFirst() : word
+        }
       }
     }
     return t
@@ -369,6 +524,21 @@ enum Cleanup {
 
   static func wordCount(_ s: String) -> Int {
     s.split(whereSeparator: { $0.isWhitespace }).filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }.count
+  }
+
+  /// Replaces each match with what `new` returns. It gets the match and the text in front of it (up to 24 characters).
+  static func replaceMatches(_ s: String, _ pattern: String, caseInsensitive: Bool = false, _ new: (String, String) -> String) -> String {
+    guard let re = try? NSRegularExpression(pattern: pattern, options: caseInsensitive ? [.caseInsensitive] : []) else { return s }
+    let ns = s as NSString
+    var out = ""
+    var pos = 0
+    for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+      out += ns.substring(with: NSRange(location: pos, length: m.range.location - pos))
+      let from = max(0, m.range.location - 24)
+      out += new(ns.substring(with: m.range), ns.substring(with: NSRange(location: from, length: m.range.location - from)))
+      pos = m.range.location + m.range.length
+    }
+    return out + ns.substring(from: pos)
   }
 
   static func replace(_ s: String, _ pattern: String, _ med: String, caseInsensitive: Bool = false) -> String {
@@ -511,7 +681,9 @@ enum LanguageModel {
       // No list: then there should be no line breaks either (the model likes to put the greeting on its own line).
       out = Cleanup.replace(out, #"\s*\n+\s*"#, " ")
     }
-    return isSafe(input: text, out: out) ? out : nil
+    let safe = isSafe(input: text, out: out)
+    if !safe, ProcessInfo.processInfo.environment["FONEM_FEILSOK"] != nil { print("    rejected by the guard: «\(out)»") }
+    return safe ? out : nil
   }
 
   private static let paragraphInstructions = """
@@ -599,73 +771,141 @@ enum LanguageModel {
     return t.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  /// The guard: the answer must be the speaker's own words. It rejects answers that are too
-  /// short or long, that contain many words the speaker never said, or that
-  /// look like an answer from an assistant.
+  /// The guard: the answer must be the speaker's own words, in the speaker's own order. The answer is laid alongside
+  /// the dictation word by word. Nothing may have been added or swapped, and the only things that may be gone are
+  /// hesitation, words that are said again right after, and what the speaker took back («på tirsdag, nei vent, onsdag»).
   static func isSafe(input: String, out: String) -> Bool {
-    guard !out.isEmpty else { return false }
-    if out.contains("```") { return false }
-    let inputWords = wordList(input), outWords = wordList(out)
-    guard !inputWords.isEmpty, !outWords.isEmpty else { return false }
+    guard !out.isEmpty, !out.contains("```") else { return false }
+    let a = wordList(input), b = wordList(out)
+    guard !a.isEmpty, !b.isEmpty, a.count * b.count <= 400_000 else { return false }
+    let isList = Cleanup.exists(out, #"(?m)^\s*(?:\d+[.)]|[-•])\s"#)
+    let corrected = Cleanup.hasCorrection(input)
 
-    let ratio = Double(outWords.count) / Double(inputWords.count)
-    if ratio > 1.2 || ratio < 0.3 { return false }
-
-    // Words in the answer that are not in the dictation. Numbers and list numbers are allowed
-    // («to komma seks» → «2,6», «en … to …» → «1. … 2. …»).
-    let known = Set(inputWords)
-    var added = 0
-    for o in outWords where !known.contains(o) {
-      if o.allSatisfy({ $0.isNumber }) { continue }
-      // Compounding and inflection: «klaviyo flowen» → «klaviyo-flowen» is already split on hyphens.
-      if known.contains(where: { $0.count > 3 && (o.hasPrefix($0) || $0.hasPrefix(o)) && abs($0.count - o.count) <= 2 }) { continue }
-      added += 1
+    // Longest common sequence. When a word could belong in two places, the last one counts: the first is what was taken back.
+    let n = a.count, m = b.count
+    var l = [[Int]](repeating: [Int](repeating: 0, count: m + 1), count: n + 1)
+    for i in 1...n { for j in 1...m { l[i][j] = a[i - 1] == b[j - 1] ? l[i - 1][j - 1] + 1 : max(l[i - 1][j], l[i][j - 1]) } }
+    var pairs: [(Int, Int)] = [(n, m)]
+    var i = n, j = m
+    while i > 0, j > 0 {
+      if a[i - 1] == b[j - 1] {
+        pairs.append((i - 1, j - 1))
+        i -= 1
+        j -= 1
+      } else if l[i][j - 1] >= l[i - 1][j] {
+        j -= 1
+      } else {
+        i -= 1
+      }
     }
-    // Clean text gets no new words. Long texts may get away with the odd short word.
-    let allowedAdded = outWords.count < 14 ? 0 : Int(Double(outWords.count) * 0.05)
-    if added > allowedAdded { return false }
+    pairs.reverse()
 
-    // Words the speaker said that are missing from the answer. Filler words, number words and list numbers do not count.
-    // Only when the speaker corrected themselves may larger parts disappear.
-    let inAnswer = Set(outWords)
-    let harmless: Set<String> = [
-      "eh", "ehm", "øh", "hm", "mm", "liksom", "altså", "sånn", "ja", "nei", "vent", "ok", "okei", "så", "og", "da", "vel",
-      "en", "ett", "to", "tre", "fire", "fem", "seks", "sju", "syv", "åtte", "ni", "ti", "første", "andre", "tredje", "punkt", "nummer", "det", "for",
-      "uh", "um", "like", "well", "so", "and", "one", "two", "three", "four", "five", "first", "second", "third", "number", "point",
-    ]
-    var gone = 0
-    for o in inputWords where !inAnswer.contains(o) && !harmless.contains(o) {
-      if o.allSatisfy({ $0.isNumber }) { continue }
-      if inAnswer.contains(where: { $0.count > 3 && ($0.hasPrefix(o) || o.hasPrefix($0)) && abs($0.count - o.count) <= 2 }) { continue }
-      gone += 1
-    }
-    let lowered = input.lowercased()
-    let hasCorrection = Cleanup.corrections.contains(where: { lowered.contains($0) })
-    let allowedRemoved = hasCorrection ? max(4, Int(Double(inputWords.count) * 0.6)) : max(2, Int(Double(inputWords.count) * 0.12))
-    if gone > allowedRemoved { return false }
-
-    let start = out.lowercased()
-    for f in ["her er", "selvfølgelig", "beklager", "jeg kan ikke", "som en ai", "here is", "here's", "sure,", "certainly", "i'm sorry", "i cannot", "as an ai"] {
-      if start.hasPrefix(f), !input.lowercased().contains(f) { return false }
+    var nextA = 0, nextB = 0
+    for (x, y) in pairs {
+      let gone = Array(a[nextA..<x]), new = Array(b[nextB..<y])
+      defer { nextA = x + 1; nextB = y + 1 }
+      if gone.isEmpty && new.isEmpty { continue }
+      // «checkout flowen» → «checkoutflowen»: the same letters.
+      if gone.joined() == new.joined() { continue }
+      // Only digits may be new: «to komma seks» → «2,6», and the numbers of a list.
+      let digits = new.allSatisfy { $0.allSatisfy(\.isNumber) }
+      if !digits { return false }
+      let numbers = gone.allSatisfy { numberWords.contains($0) || $0.allSatisfy(\.isNumber) }
+      if !new.isEmpty, !gone.isEmpty, numbers { continue }
+      if !new.isEmpty, !isList { return false }
+      if gone.isEmpty { continue }
+      if !mayGo(gone, before: Array(a[..<nextA]), after: Array(a[x...]), list: isList, corrected: corrected, input: input.lowercased()) { return false }
     }
     return true
+  }
+
+  private static let numberWords: Set<String> = [
+    "null", "en", "ett", "to", "tre", "fire", "fem", "seks", "sju", "syv", "åtte", "ni", "ti", "elleve", "tolv", "tretten", "fjorten", "femten",
+    "seksten", "sytten", "atten", "nitten", "tjue", "tretti", "førti", "femti", "seksti", "sytti", "åtti", "nitti", "hundre", "tusen", "komma", "og", "prosent",
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "twenty", "thirty", "forty", "fifty",
+    "hundred", "thousand", "point", "and", "percent",
+  ]
+  private static let listWords: Set<String> = [
+    "en", "ett", "to", "tre", "fire", "fem", "seks", "og", "for", "det", "første", "andre", "tredje", "punkt", "nummer",
+    "one", "two", "three", "four", "five", "and", "first", "second", "third", "firstly", "secondly", "number", "point",
+  ]
+  private static let fillers: Set<String> = ["eh", "ehm", "øh", "øhm", "hm", "mm", "liksom", "uh", "um", "uhm"]
+  /// Only when they stand between commas, or cannot mean anything else. «Hva heter det nye produktet?» keeps its words.
+  private static let fillerPhrases = [
+    "på en måte", "holdt på å si", ", hva heter det", "sånn derre", ", you know", ", like,",
+  ]
+
+  /// May these words be gone from the answer?
+  private static func mayGo(_ gone: [String], before: [String], after: [String], list: Bool, corrected: Bool, input: String) -> Bool {
+    // Hesitation.
+    var left = gone
+    for f in fillerPhrases where input.contains(f) {
+      let words = wordList(f)
+      // «Gjør det på en måte som virker»
+      if f == "på en måte", after.first == "som" { continue }
+      while let at = left.indices.first(where: { $0 + words.count <= left.count && Array(left[$0..<($0 + words.count)]) == words }) {
+        left.removeSubrange(at..<(at + words.count))
+      }
+    }
+    left.removeAll { fillers.contains($0) }
+    if left.isEmpty { return true }
+    if list, left.allSatisfy({ listWords.contains($0) }) { return true }
+    // Said again right after («jeg tenkte at vi kunne, at vi burde»), or just before.
+    if left.count <= 6 {
+      if after.count >= 2, left.count >= 2, Array(left.prefix(2)) == Array(after.prefix(2)) { return true }
+      if Array(after.prefix(left.count)) == left || Array(before.suffix(left.count)) == left { return true }
+    }
+    // Taken back: the words in front of «nei vent», and the marker itself. Afterwards only words that were said in front as well.
+    guard corrected else { return false }
+    for marker in Cleanup.corrections {
+      let reach = Cleanup.takeBackWhole.contains(marker)
+      let words = marker.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+      guard let at = gone.indices.last(where: { $0 + words.count <= gone.count && Array(gone[$0..<($0 + words.count)]) == words }) else { continue }
+      let prior = at > 0 ? gone[at - 1] : before.last ?? ""
+      if Cleanup.weakCorrections.contains(marker), !["eller", "nei", "or", "no", "sorry", "unnskyld"].contains(prior) { continue }
+      if reach, ["ikke", "aldri", "t", "not"].contains(prior) { continue }
+      // A few words, or more when the speaker started over («jeg sender den på fredag, nei vent, jeg sender den på torsdag»).
+      let restarted = gone.first.map { (Array(gone[(at + words.count)...]) + after).prefix(3).contains($0) } ?? false
+      let most = reach ? 25 : restarted ? 12 : 5
+      let rest = gone[(at + words.count)...]
+      let said = Set(before.suffix(6) + gone[..<at])
+      if at <= most, rest.count <= 3, rest.allSatisfy({ said.contains($0) || fillers.contains($0) || $0 == "det" || $0 == "på" }) { return true }
+    }
+    return false
   }
 
   private static func wordList(_ s: String) -> [String] {
     s.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
   }
 
-  /// Runs a task with a deadline. nil on timeout.
+  /// Lets only the first of several answers through.
+  private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func first() -> Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      if done { return false }
+      done = true
+      return true
+    }
+  }
+
+  /// Runs a task with a deadline. nil on timeout. Does not wait for work that is slow to notice that it was cancelled.
   private static func withTimeout<T: Sendable>(seconds: Double, _ pendingWork: @escaping @Sendable () async -> T?) async -> T? {
-    await withTaskGroup(of: T?.self) { group in
-      group.addTask { await pendingWork() }
-      group.addTask {
-        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-        return nil
+    let once = Once()
+    return await withCheckedContinuation { continuation in
+      let work = Task {
+        let r = await pendingWork()
+        if once.first() { continuation.resume(returning: r) }
       }
-      let initial = await group.next() ?? nil
-      group.cancelAll()
-      return initial
+      Task {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        if once.first() {
+          work.cancel()
+          continuation.resume(returning: nil)
+        }
+      }
     }
   }
 }

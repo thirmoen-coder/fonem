@@ -34,7 +34,7 @@ cd "${0:A:h}"
 
 NAME="Fonem"
 BUNDLE_ID="app.fonem.Fonem"
-VERSION="1.0.4"
+VERSION="1.0.5"
 BUILD_NUMBER="$(date +%Y%m%d%H%M)"
 MIN_MACOS="26.0"
 OUT="build"

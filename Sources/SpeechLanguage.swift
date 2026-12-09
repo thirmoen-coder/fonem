@@ -119,7 +119,8 @@ enum SpeechLanguage {
   static func hasWordLists(_ language: String, text: String) -> Bool {
     if isNorwegian(language) || language == "en" { return true }
     guard language == auto else { return false }
-    guard let g = guess(text) else { return true }
+    // Too short to tell. «Um» and «em» are ordinary words in German and Portuguese, so it depends on the Mac.
+    guard let g = guess(text) else { return Localization.isNorwegian || isNorwegian(systemLanguage) || systemLanguage == "en" }
     return ["nb", "nn", "no", "da", "en"].contains(g)
   }
 
