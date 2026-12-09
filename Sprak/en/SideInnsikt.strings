@@ -1,0 +1,57 @@
+/* SideInnsikt.swift */
+
+/* Typer tekst */
+"Personlig" = "Personal";
+"Jobb" = "Work";
+"E-post" = "Email";
+"KI og kode" = "AI and code";
+"Alt annet" = "Everything else";
+
+/* Søylene: navn når pekeren er over, og merket på aksen */
+"Uke {1}, fra {2}" = "Week {1}, from {2}";
+"uke {1}" = "Week {1}";
+
+/* Varmekartet: «[dag]: 120 ord» eller «[dag]: ingen diktering» */
+"ingen diktering" = "no dictation";
+
+/* Siden */
+"Hvor mye du dikterer, når og hvor. Tallene regnes ut her på Macen." = "How much you dictate, when, and where. The numbers are calculated here on your Mac.";
+"Ingen tall ennå" = "No numbers yet";
+"Hold {1} og dikter noe, så begynner tellingen." = "Hold {1} and dictate something to start the count.";
+
+/* Nøkkeltall */
+"Ord diktert" = "Words dictated";
+"Tid snakket" = "Time spoken";
+"{1} ord i minuttet" = "{1} words per minute";
+"Tid spart" = "Time saved";
+"Mot tastatur, 40 ord/min" = "vs. typing at 40 words/min";
+"Aktive dager" = "Active days";
+"{1} på rad nå" = "{1} in a row now";
+"Ingen rekke akkurat nå" = "No streak right now";
+
+/* Rangeringene */
+"Mest brukt i" = "Most used in";
+"Ingen apper ennå." = "No apps yet.";
+"Type tekst" = "Type of text";
+"Ingen tall ennå." = "No numbers yet.";
+
+/* Søylefiguren */
+"Ord per dag" = "Words per day";
+"Ord per uke" = "Words per week";
+"Tidsrom" = "Time range";
+"30 dager" = "30 days";
+"12 uker" = "12 weeks";
+/* Aksenavn som VoiceOver leser. «Ord» står alt som «Word» i SideOrd.strings, og samme nøkkel kan ikke ha to oversettelser. */
+"Tid" = "Time";
+"Ord" = "Word";
+"Ord per periode, {1} ord i alt" = "Words per period, {1} {1|word|words} in total";
+" · {1} ord" = " · {1} {1|word|words}";
+"Hold pekeren over en søyle for å lese av." = "Hover over a bar to see its numbers.";
+
+/* Varmekartet */
+"Dag for dag" = "Day by day";
+"Siste 26 uker" = "Last 26 weeks";
+"Ord per dag de siste 26 ukene" = "Words per day over the last 26 weeks";
+"Fra {1}" = "From {1}";
+"Mindre" = "Less";
+"Mer" = "More";

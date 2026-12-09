@@ -1,0 +1,27 @@
+/* main.swift */
+"Flytt Fonem til Programmer først" = "Move Fonem to Applications first";
+"Avslutt" = "Quit";
+"Diktering avbrutt" = "Dictation canceled";
+"Angre" = "Undo";
+"Fonem har ikke tilgang til mikrofonen" = "Fonem can’t access the microphone";
+"Slå den på i Systeminnstillinger." = "Turn it on in System Settings.";
+"Åpne" = "Open";
+"Hold inne fn mens du snakker" = "Hold fn while you speak";
+"Dobbelttrykk for å diktere uten å holde." = "Double-press to dictate hands-free.";
+"Dra Fonem til Programmer-mappen og åpne den derfra. macOS husker bare tillatelsene til mikrofon og tastatur for apper som ligger fast." = "Drag Fonem to the Applications folder and open it from there. macOS only remembers microphone and keyboard permissions for apps that stay in one place.";
+"Om Fonem" = "About Fonem";
+"Innstillinger …" = "Settings…";
+"Skjul Fonem" = "Hide Fonem";
+"Skjul andre" = "Hide Others";
+"Vis alle" = "Show All";
+"Avslutt Fonem" = "Quit Fonem";
+"Gjør om" = "Redo";
+"Klipp ut" = "Cut";
+"Kopier" = "Copy";
+"Lim inn" = "Paste";
+"Merk alt" = "Select All";
+"Minimer" = "Minimize";
+"Zoom" = "Zoom";
+"Lukk" = "Close";
+"Rediger" = "Edit";
+"Vindu" = "Window";

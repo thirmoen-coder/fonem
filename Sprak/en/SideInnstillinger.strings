@@ -1,0 +1,181 @@
+/* SideInnstillinger.swift */
+
+/* Fanene og dialogen for å slette historikken */
+"Generelt" = "General";
+"Lyd" = "Sound";
+"Tekst" = "Text";
+"Modell" = "Model";
+"Personvern" = "Privacy";
+"Om" = "About";
+"Del av innstillingene" = "Settings section";
+"Slette all historikk?" = "Delete all history?";
+"Slett alt" = "Delete all";
+"Slett alt, og nullstill tallene under Innsikt" = "Delete all, and reset the numbers under Insights";
+"Alle tekster og opptak fjernes fra Macen. Det kan ikke angres." = "All text and recordings are removed from this Mac. This can’t be undone.";
+
+/* Generelt: hurtigtast */
+"Trykk tasten, kombinasjonen eller museknappen …" = "Press the key, combination, or mouse button…";
+"Hurtigtast" = "Shortcut";
+"Høyre ⌥ option" = "Right ⌥ option";
+"Høyre ⌘ kommando" = "Right ⌘ command";
+"⌃ kontroll + ⌥ option" = "⌃ control + ⌥ option";
+"Egen: {1}" = "Custom: {1}";
+"Velg egen …" = "Choose your own…";
+
+/* Generelt: språk og engelske ord */
+"Den valgte modellen er trent på norsk. Velg Whisper Large v3 Turbo under Modell for andre språk." = "The selected model is trained on Norwegian. Choose Whisper Large v3 Turbo under Model for other languages.";
+"Språket du snakker når du dikterer." = "The language you speak when you dictate.";
+"Sier du «landing page» eller «checkout» midt i en norsk setning, skrives det på engelsk. En flerspråklig modell hører på det samme opptaket. De norske ordene dine endres aldri." = "If you say “landing page” or “checkout” in the middle of a Norwegian sentence, it’s written in English. A multilingual model listens to the same recording. Your Norwegian words are never changed.";
+"Skriver engelske ord riktig midt i norske setninger. Krever {1}, {2}. Lastes ned én gang og kjører uten nett." = "Writes English words correctly in the middle of Norwegian sentences. Requires {1}, {2}. Downloaded once and runs offline.";
+"Hold den inne mens du snakker. Slipp, og teksten limes inn." = "Hold it while you speak. Release, and the text is pasted.";
+"Sperr emojivelgeren" = "Block the emoji picker";
+"Fonem setter «Trykk 🌐-tasten for å» til «Ikke gjør noe» i macOS, så fn bare styrer dikteringen. Slår du av her, settes valget tilbake. Snarveier som fn + pil virker som før." = "Fonem sets “Press 🌐 key to” to “Do Nothing” in macOS, so fn only controls dictation. If you turn this off, the setting is restored. Shortcuts such as fn + arrow work as before.";
+"Språk" = "Language";
+"Norsk bokmål" = "Norwegian Bokmål";
+"Nynorsk" = "Norwegian Nynorsk";
+"Engelsk" = "English";
+"Kjenn igjen selv" = "Detect automatically";
+"Engelske ord i norsk tale" = "English words in Norwegian speech";
+"{1} %" = "{1}%";
+"Last ned" = "Download";
+
+/* Generelt: slik dikterer du */
+"Slik dikterer du" = "How to dictate";
+"Hold og snakk. Slipp for å lime inn." = "Hold and speak. Release to paste.";
+"Dobbelttrykk for å diktere uten å holde. Trykk én gang til for å avslutte." = "Double-press to dictate hands-free. Press once more to finish.";
+"mellomrom" = "space";
+"Lås opptaket mens du holder, så kan du slippe." = "Lock the recording while you hold, then you can let go.";
+"Avbryt. Du kan angre i noen sekunder." = "Cancel. You can undo for a few seconds.";
+"Lim inn den siste dikteringen én gang til." = "Paste the last dictation again.";
+"Kopier den siste dikteringen." = "Copy the last dictation.";
+"Åpne eller lukk notatblokka." = "Open or close the notepad.";
+"Finpuss teksten som er markert." = "Polish the selected text.";
+
+/* Generelt: appen */
+"Appen" = "App";
+"Åpne Fonem ved innlogging" = "Open Fonem at login";
+"Appen starter i bakgrunnen, klar i menylinja." = "The app starts in the background, ready in the menu bar.";
+"Vis pillen hele tiden" = "Always show the pill";
+"Den lille pillen på skjermen. Av: den vises bare mens du dikterer." = "The small pill on the screen. Off: it only shows while you dictate.";
+"Plassering av pillen" = "Pill position";
+"Nederst over Dock, øverst under menylinja, eller midt på venstre eller høyre kant." = "At the bottom above the Dock, at the top below the menu bar, or centered on the left or right edge.";
+"Notatblokk" = "Notepad";
+"⌥ S henter fram et lite flytende notat, uansett hvilken app du står i. Skriv i det eller dikter rett inn." = "⌥ S brings up a small floating note, whatever app you’re in. Type in it or dictate straight into it.";
+"Bakgrunn" = "Background";
+"Bildet bak glasset i dette vinduet." = "The image behind the glass in this window.";
+"Dis" = "Haze";
+"Natt" = "Night";
+"Skifer" = "Slate";
+"Grafitt" = "Graphite";
+"Indigo" = "Indigo";
+"Bakgrunn: {1}" = "Background: {1}";
+
+/* Lyd */
+"Systemets valg" = "System default";
+" · innebygd" = " · built-in";
+"Stopp testen" = "Stop test";
+"Test mikrofonen" = "Test microphone";
+"Lydnivå" = "Input level";
+"{1} prosent" = "{1} percent";
+"Hører deg" = "I hear you";
+"Si noe …" = "Speak…";
+"Bluetooth-mikrofoner gir dårligere lyd og bruker et sekund på å våkne. Den innebygde gir best treff." = "Bluetooth microphones give poorer sound and take a second to wake up. The built-in one is the most accurate.";
+"Den innebygde mikrofonen gir som regel best treff." = "The built-in microphone is usually the most accurate.";
+"Lyder" = "Sounds";
+"Lydeffekter" = "Sound effects";
+"Et lite pling når opptaket starter og stopper." = "A soft chime when recording starts and stops.";
+"Lydstyrke" = "Volume";
+"Prøv lyden" = "Play the sound";
+"Demp lyden fra Macen mens du dikterer" = "Mute audio from the Mac while you dictate";
+"Musikk og video blir stille mens opptaket går, og kommer tilbake etterpå." = "Music and video go quiet while recording, and come back afterward.";
+
+/* Tekst: rydding */
+"Teksten limes inn akkurat slik modellen hørte den." = "The text is pasted exactly as the model heard it.";
+"Fjerner fyllord og nøling, og retter mellomrom og tegnsetting." = "Removes filler words and hesitations, and fixes spacing and punctuation.";
+"Som Lett, og i tillegg retter språkmodellen i macOS opp når du ombestemmer deg («klokka to, nei tre»), og setter opp lister og avsnitt. Alt skjer på Macen." = "Like Light, and the language model in macOS also fixes things when you change your mind (“two o’clock, no, three”), and sets up lists and paragraphs. Everything happens on your Mac.";
+"Språkmodellen er ikke klar" = "The language model isn’t ready";
+"{1}. Fonem rydder med Lett til den er på plass." = "{1}. Fonem cleans up with Light until it’s ready.";
+"Rydding" = "Cleanup";
+"Lett" = "Light";
+"Smart" = "Smart";
+"Fjern fyllord" = "Remove filler words";
+"«Eh», «øh», «hm» og annen nøling tas bort." = "“Um,” “uh,” “hm,” and other hesitations are removed.";
+"Talekommandoer" = "Voice commands";
+"Si «ny linje» eller «nytt avsnitt», så settes linjeskiftet inn i teksten." = "Say “new line” or “new paragraph,” and the line break is inserted in the text.";
+"Del i avsnitt" = "Split into paragraphs";
+"Lange dikteringer deles i avsnitt, og hilsenen i en e-post får egen linje. Ordene dine endres aldri." = "Long dictations are split into paragraphs, and the greeting in an email gets its own line. Your words are never changed.";
+"Mellomrom etter teksten" = "Space after the text";
+"Så kan du diktere videre uten å trykke mellomrom først." = "So you can keep dictating without pressing space first.";
+"Lær ord av rettelsene mine" = "Learn words from my corrections";
+"Retter du et ord rett etter en diktering, spør Fonem om det skal inn i ordboka. Ingenting legges til uten at du sier ja." = "If you correct a word right after a dictation, Fonem asks whether to add it to the dictionary. Nothing is added unless you say yes.";
+
+/* Tekst: på prøve */
+"På prøve" = "Experimental";
+"Kommandomodus" = "Command mode";
+"Marker en tekst, hold {1} sammen med ⌃ og si hva som skal gjøres: «gjør den kortere», «oversett til engelsk». Krever språkmodellen i macOS." = "Select some text, hold {1} together with ⌃, and say what to do: “make it shorter,” “translate to English.” Requires the language model in macOS.";
+"«Trykk enter»" = "“Press enter”";
+"Avslutt med å si «trykk enter», så sendes meldingen med en gang teksten er limt inn." = "End by saying “press enter,” and the message is sent as soon as the text is pasted.";
+"Si trykk enter for å sende" = "Say press enter to send";
+"Finpuss" = "Polish";
+"Marker en tekst og trykk ⌥ 1. Skrivefeil, tegnsetting og store bokstaver rettes. Ordene dine blir stående: forslag som skriver om, forkastes. Krever språkmodellen i macOS." = "Select some text and press ⌥ 1. Typos, punctuation, and capitalization are fixed. Your words stay as they are: suggestions that rewrite are discarded. Requires the language model in macOS.";
+
+/* Modell */
+"I bruk" = "In use";
+"Anbefalt" = "Recommended";
+"Norsk" = "Norwegian";
+"Flere språk" = "Multilingual";
+"Laster ned {1}" = "Downloading {1}";
+"{1} % av {2}" = "{1}% of {2}";
+"Lytter med" = "Also listening";
+"Bruk" = "Use";
+"Slett {1} fra Macen" = "Delete {1} from this Mac";
+"Nedlastingen stoppet" = "The download stopped";
+"Modellene lastes ned én gang fra Hugging Face og kjører deretter helt uten nett. NB-Whisper er laget av Nasjonalbiblioteket." = "The models are downloaded once from Hugging Face and then run entirely offline. NB-Whisper is made by the National Library of Norway.";
+"Minne" = "Memory";
+"Slipp modellen når Fonem ikke brukes" = "Release the model when Fonem isn’t in use";
+"Modellene opptar én til to gigabyte minne. Første diktering etter en pause tar da et par sekunder ekstra." = "The models take up one to two gigabytes of memory. The first dictation after a break then takes a couple of seconds longer.";
+"Slipp modellen etter" = "Release the model after";
+"Etter 5 minutter" = "After 5 minutes";
+"Etter 20 minutter" = "After 20 minutes";
+"Etter en time" = "After an hour";
+"Aldri" = "Never";
+
+/* Personvern */
+"**Alt skjer på denne Macen.** Lyden gjøres om til tekst av en modell som kjører lokalt, og teksten ryddes av språkmodellen som følger med macOS. Ingenting sendes til noen tjeneste, og Fonem har ingen konto, ingen sporing og ingen kostnad." = "**Everything happens on this Mac.** The audio is turned into text by a model that runs locally, and the text is cleaned up by the language model that comes with macOS. Nothing is sent to any service, and Fonem has no account, no tracking, and no cost.";
+"Det som lagres" = "What’s stored";
+"Lagre historikk" = "Save history";
+"Tekstene du dikterer, vises under Hjem." = "The text you dictate appears under Home.";
+"Behold opptakene i 14 dager" = "Keep recordings for 14 days";
+"Da kan du spille av en diktering og transkribere den på nytt. Eldre opptak slettes av seg selv." = "Then you can play back a dictation and transcribe it again. Older recordings are deleted automatically.";
+"Historikken" = "History";
+"Tom." = "Empty.";
+"{1} {2} ligger lagret." = "{1} {2} saved.";
+"diktering" = "dictation";
+"dikteringer" = "dictations";
+"Vis mappen" = "Show folder";
+"Slett alt …" = "Delete all…";
+
+/* Om */
+"Diktering som skjer på Macen din. Hold en tast, snakk, slipp, og teksten står der markøren er." = "Dictation that happens on your Mac. Hold a key, speak, release, and the text appears where the cursor is.";
+"Fonem er bygd på **NB-Whisper** fra Nasjonalbiblioteket, **Whisper** fra OpenAI og **whisper.cpp** for talegjenkjenning, **Silero VAD** for å finne tale i lyden, og språkmodellen i **macOS** for rydding. Glasset i vinduet og i pillen er **Liquid Glass**, tegnet av macOS selv." = "Fonem is built on **NB-Whisper** from the National Library of Norway, **Whisper** from OpenAI, and **whisper.cpp** for speech recognition, **Silero VAD** for finding speech in the audio, and the language model in **macOS** for cleanup. The glass in the window and in the pill is **Liquid Glass**, drawn by macOS itself.";
+"Tillatelser" = "Permissions";
+"For å ta opp det du sier." = "To record what you say.";
+"For å høre hurtigtasten og lime inn teksten der du skriver." = "To detect the shortcut and paste the text where you’re typing.";
+"Språkmodellen i macOS" = "The language model in macOS";
+"Brukes til Smart rydding og kommandomodus." = "Used for Smart cleanup and command mode.";
+"Klar" = "Ready";
+"Hjelp" = "Help";
+"Vis innføringen på nytt" = "Show the introduction again";
+"Går gjennom tillatelser, modell og hurtigtast én gang til." = "Goes through permissions, model, and shortcut once more.";
+"Start" = "Start";
+"I orden" = "Granted";
+"Mangler" = "Missing";
+
+/* Språket i appen */
+"Språk i appen" = "App language";
+"Språket i menyer og knapper. Et nytt valg gjelder når Fonem starter på nytt." = "The language of menus and buttons. A new choice applies when Fonem restarts.";
+"Start på nytt" = "Restart";
+"Som Macen" = "Same as this Mac";
+"Står bryteren på uten at det virker? Da husker macOS en eldre utgave av Fonem. Trykk Rett opp, og slå den på igjen." = "Is the switch on but nothing happens? macOS remembers an older version of Fonem. Press Fix, then turn it on again.";
+"Rett opp" = "Fix";
+"Slå på" = "Turn on";

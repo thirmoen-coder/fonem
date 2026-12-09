@@ -1,0 +1,61 @@
+/* Modell.swift */
+
+/* Statuslinja nederst i sidefeltet */
+"Lytter …" = "Listening…";
+"Skriver …" = "Writing…";
+"Mangler tillatelser" = "Missing permissions";
+"Mangler talemodell" = "Missing speech model";
+"Hurtigtasten lytter ikke" = "The shortcut isn’t listening";
+"Klar. Hold" = "Ready. Hold";
+
+/* Historikk */
+"Opptaket finnes ikke lenger." = "The recording no longer exists.";
+"Transkribert på nytt" = "Transcribed again";
+"Opptaket finnes ikke lenger, eller det var ingen tale i det." = "The recording no longer exists, or there was no speech in it.";
+
+/* Møter */
+"Språkmodellen på Macen er ikke klar" = "The language model on this Mac isn’t ready";
+"Fant ingen hovedpunkter" = "No key points found";
+"Historikken er slettet" = "History deleted";
+
+/* Ordbok */
+"Skriv ordet først." = "Enter the word first.";
+"Ordet må ha mellom 1 og 60 tegn." = "The word must be 1 to 60 characters.";
+"Importer ord" = "Import words";
+"Velg en CSV- eller tekstfil. Én linje per ord: ordet først, så feilhøringene, skilt med komma." = "Choose a CSV or text file. One line per word: the word first, then the mishearings, separated by commas.";
+"Importer" = "Import";
+"Fila kunne ikke leses, eller den er over 3 MB" = "The file couldn’t be read, or it’s larger than 3 MB";
+"Fila er ikke en tekstfil" = "The file isn’t a text file";
+"Fant ingen ord i fila" = "No words found in the file";
+"Alle ordene i fila fantes fra før" = "All the words in the file were already in the dictionary";
+"{1} nye ord" = "{1} new {1|word|words}";
+"{1} fikk flere feilhøringer" = "{1} got more mishearings";
+"Importert: {1}" = "Imported: {1}";
+"Eksporter ordboka" = "Export dictionary";
+"Fonem-ordbok.csv" = "Fonem-dictionary.csv";
+"Ordboka er lagret som CSV" = "Dictionary saved as CSV";
+"Kunne ikke lagre fila" = "Couldn’t save the file";
+"Fjernet «{1}»" = "Removed “{1}”";
+
+/* Snarveier */
+"Fyll ut begge feltene." = "Fill in both fields.";
+"Det du sier, må ha mellom 1 og 60 tegn." = "What you say must be 1 to 60 characters.";
+"Teksten må ha mellom 1 og 4000 tegn." = "The text must be 1 to 4000 characters.";
+"Du har alt en snarvei for «{1}»." = "You already have a snippet for “{1}”.";
+
+/* Modeller, hurtigtast og mikrofontest */
+"Velg en annen modell før du sletter denne." = "Choose another model before you delete this one.";
+"Slå på Tilgjengelighet for Fonem først." = "Turn on Accessibility for Fonem first.";
+"Fonem har ikke tilgang til mikrofonen." = "Fonem can’t access the microphone.";
+
+/* Tekst: varighet */
+"{1} s" = "{1} s";
+"{1} min" = "{1} min";
+"{1} t {2} min" = "{1} h {2} min";
+"{1} t" = "{1} h";
+
+/* Tekst: hilsen */
+"God natt" = "Good night";
+"God morgen" = "Good morning";
+"Hei" = "Hi";
+"God kveld" = "Good evening";

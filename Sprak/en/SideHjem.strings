@@ -1,0 +1,67 @@
+/* SideHjem.swift */
+
+/* Sidehodet: «Hold [tast] og snakk. …» */
+"Hold" = "Hold";
+"og snakk. Teksten lander der markøren står." = "and speak. The text lands where your cursor is.";
+
+/* Nøkkeltall */
+"Ord i dag" = "Words today";
+"Ingen ennå" = "None yet";
+"diktering" = "dictation";
+"dikteringer" = "dictations";
+"Ord totalt" = "Total words";
+"Tempo" = "Speed";
+"ord/min" = "words/min";
+"Tastatur: rundt 40" = "Typing: around 40";
+"På rad" = "Streak";
+"dag" = "day";
+"dager" = "days";
+"Hold den gående" = "Keep it going";
+"Dikter hver dag" = "Dictate every day";
+
+/* Historikk (også i menyen ved pillen) */
+"Historikk" = "History";
+"Ingen dikteringer ennå" = "No dictations yet";
+"Historikken er slått av" = "History is off";
+"Sett markøren i et tekstfelt, hold {1} og si noe. Det du dikterer, havner her." = "Put the cursor in a text field, hold {1}, and say something. What you dictate shows up here.";
+"Det du dikterer, lagres ikke. Du kan slå på historikken under Personvern i innstillingene." = "What you dictate isn’t saved. You can turn on history under Privacy in Settings.";
+"Ingen treff" = "No results";
+"Ingenting i historikken inneholder «{1}»." = "Nothing in your history contains “{1}”.";
+"Vis flere" = "Show more";
+"Søk i historikken" = "Search history";
+
+/* Slette en diktering */
+"Slette denne dikteringen?" = "Delete this dictation?";
+"Teksten og opptaket fjernes fra Macen. Det kan ikke angres." = "The text and the recording are removed from your Mac. This can’t be undone.";
+
+/* Varsler øverst på Hjem */
+"Uten den kan ingenting tas opp." = "Nothing can be recorded without it.";
+"Gi tilgang" = "Grant access";
+"Fonem mangler Tilgjengelighet" = "Fonem doesn’t have Accessibility access";
+"Den trengs for å høre hurtigtasten og lime inn teksten der du skriver." = "It’s needed to detect the shortcut and paste the text where you’re typing.";
+"Slå på" = "Turn on";
+"Hurtigtasten lytter ikke" = "The shortcut isn’t listening";
+"Avslutt Fonem fra menylinja og åpne appen på nytt." = "Quit Fonem from the menu bar and open the app again.";
+"Åpne Tilgjengelighet" = "Open Accessibility settings";
+"Talemodellen er ikke lastet ned" = "The speech model isn’t downloaded";
+"Den gjør tale om til tekst her på Macen." = "It turns speech into text here on your Mac.";
+"Åpne innstillinger" = "Open Settings";
+"{1} kjører også" = "{1} is also running";
+"To dikteringsapper på samme tast starter samtidig. Avslutt den andre, eller bytt tast i innstillingene." = "Two dictation apps on the same key start at the same time. Quit the other one, or change the key in Settings.";
+"Avslutt {1}" = "Quit {1}";
+"macOS gjør også noe når du trykker fn" = "macOS also does something when you press fn";
+"Sett «Trykk 🌐-tasten for å» til «Ikke gjør noe» i Tastatur, ellers kan emojivelgeren dukke opp." = "Set “Press 🌐 key to” to “Do Nothing” in Keyboard settings, or the emoji picker may appear.";
+"Åpne Tastatur" = "Open Keyboard settings";
+"Pillen er skjult" = "The pill is hidden";
+"Den kommer tilbake av seg selv om en time." = "It comes back on its own in an hour.";
+"Vis nå" = "Show now";
+
+/* En rad i historikken */
+"{1} ord" = "{1} {1|word|words}";
+"Det modellen hørte" = "What the model heard";
+"Vis det modellen hørte" = "Show what the model heard";
+"Stopp avspilling" = "Stop playback";
+"Spill av opptaket" = "Play the recording";
+"Transkriber på nytt" = "Transcribe again";
+"Står bryteren på uten at det virker? Da husker macOS en eldre utgave av Fonem. Trykk Rett opp, og slå den på igjen." = "Is the switch on but nothing happens? macOS remembers an older version of Fonem. Press Fix, then turn it on again.";
+"Rett opp" = "Fix";

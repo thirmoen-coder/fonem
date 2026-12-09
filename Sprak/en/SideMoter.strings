@@ -1,0 +1,36 @@
+/* SideMoter.swift */
+
+/* Sidehode og innstilling */
+"Fonem skriver ned det som blir sagt i samtalene dine: mikrofonen din som «Meg», lyden fra Macen som «Andre». Lyden lagres ikke, og teksten blir på Macen." = "Fonem writes down what’s said in your calls: your microphone as “Me,” audio from your Mac as “Others.” The audio isn’t saved, and the text stays on your Mac.";
+"Oppdag samtaler" = "Detect calls";
+"Når Zoom, Teams, Meet, FaceTime, WhatsApp eller en nettleser bruker mikrofonen, spør Fonem om du vil ta møtenotat." = "When Zoom, Teams, Meet, FaceTime, WhatsApp, or a browser uses the microphone, Fonem asks if you want to take meeting notes.";
+
+/* Notatet som pågår */
+"Pågår nå" = "In progress";
+"Gjør ferdig teksten …" = "Finishing the text…";
+"Tar møtenotat" = "Taking meeting notes";
+" · hører deg og de andre" = " · hearing you and the others";
+" · hører mikrofonen din" = " · hearing your microphone";
+"Stopp" = "Stop";
+
+/* Tom side og lista over notater */
+"Ingen møtenotater ennå" = "No meeting notes yet";
+"Start et notat når du er i en samtale, eller la Fonem spørre når den merker at en samtale starter. Si fra til de andre at du tar notat." = "Start notes when you’re in a call, or let Fonem ask when it notices a call starting. Let the others know you’re taking notes.";
+"Start møtenotat" = "Start meeting notes";
+"Notater" = "Notes";
+"Stopp møtenotat" = "Stop meeting notes";
+
+/* Sletting */
+"Slette møtenotatet?" = "Delete these meeting notes?";
+"Teksten fra møtet fjernes fra Macen. Det kan ikke angres." = "The text from the meeting is removed from your Mac. This can’t be undone.";
+
+/* Ett lagret notat */
+"Kopier hele notatet" = "Copy the full notes";
+
+/* Hovedpunkter */
+"Leser utskriften …" = "Reading the transcript…";
+"Finn hovedpunkter" = "Find key points";
+"Finn på nytt" = "Find again";
+"Møtet er for kort til å plukke ut hovedpunkter." = "The meeting is too short to pick out key points.";
+"Språkmodellen på Macen plukker ut de viktigste replikkene og det som ble avtalt. Ordene gjengis slik de ble sagt." = "The language model on your Mac picks out the most important lines and what was agreed. The words appear exactly as they were said.";
+"Plukket ut på Macen. Replikkene står ordrett, hele utskriften følger under." = "Picked out on your Mac. The lines are verbatim, and the full transcript follows below.";

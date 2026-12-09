@@ -1,0 +1,68 @@
+/* SideOrd.swift */
+
+/* Ordbok */
+"Navn, merker og faguttrykk Fonem skal kjenne igjen og stave riktig. Ordene brukes både når modellen lytter og når teksten ryddes." = "Names, brands, and technical terms Fonem should recognize and spell correctly. The words are used both when the model listens and when the text is cleaned up.";
+"Ordboka er tom" = "The dictionary is empty";
+"Legg inn ord modellen ikke kan fra før: firmanavn, etternavn, produkter. Hører Fonem «klavio», kan du lære den at det skal stå «Klaviyo»." = "Add words the model doesn’t already know: company names, surnames, products. If Fonem hears “klavio” you can teach it to write “Klaviyo” instead.";
+"Legg til det første ordet" = "Add the first word";
+"Importer fra CSV …" = "Import from CSV…";
+"Ingen treff" = "No results";
+"Ingen ord i ordboka passer med «{1}»." = "No words in the dictionary match “{1}”.";
+"Hjelper modellen med stavingen" = "Helps the model with spelling";
+"Retter: {1}" = "Corrects: {1}";
+"Eksporter til CSV …" = "Export to CSV…";
+"Importer og eksporter" = "Import and export";
+"Nytt ord" = "New word";
+"Søk i ordboka" = "Search the dictionary";
+
+/* Skjemaet for et ord */
+"Endre ord" = "Edit word";
+"Ord" = "Word";
+"For eksempel Klaviyo" = "For example Klaviyo";
+"Feilhøringer" = "Mishearings";
+"Valgfritt. Skriv det Fonem pleier å høre i stedet, skilt med komma. Da rettes det hver gang." = "Optional. Enter what Fonem tends to hear instead, separated by commas. It’s then corrected every time.";
+"For eksempel klavio, klavijo" = "For example klavio, klavijo";
+
+/* Snarveier */
+"Si en kort frase, og Fonem skriver hele teksten: adressen din, en lenke, en fast hilsen." = "Say a short phrase, and Fonem writes the full text: your address, a link, a standard greeting.";
+"Ingen snarveier ennå" = "No snippets yet";
+"Lag en for det du skriver ofte. Sier du «min adresse», kan Fonem skrive hele adressen med postnummer og sted." = "Create one for things you write often. Say “my address” and Fonem can write your full address with ZIP code and city.";
+"Lag den første snarveien" = "Create the first snippet";
+"«{1}»" = "“{1}”";
+"Ny snarvei" = "New snippet";
+
+/* Skjemaet for en snarvei */
+"Endre snarvei" = "Edit snippet";
+"Når du sier" = "When you say";
+"For eksempel min adresse" = "For example my address";
+"skriver Fonem" = "Fonem writes";
+"For eksempel Storgata 1, 0155 Oslo" = "For example 1 Main Street, Springfield, IL 62701";
+
+/* Stil: typene app, med eksempeltekst */
+"Personlig" = "Personal";
+"Meldinger, WhatsApp, Messenger, Telegram, Signal, Discord, Snapchat og Instagram" = "Messages, WhatsApp, Messenger, Telegram, Signal, Discord, Snapchat, and Instagram";
+"Hei! Er du ledig til lunsj i morgen? Jeg kan klokka tolv." = "Hey! Are you free for lunch tomorrow? I can do noon.";
+"Jobb" = "Work";
+"Slack, Teams og LinkedIn" = "Slack, Teams, and LinkedIn";
+"Jeg har sett over kalkylen. Frakten ser riktig ut, men vi bør dobbeltsjekke tollen." = "I went through the estimate. Shipping looks right, but we should double-check customs.";
+"E-post" = "Email";
+"Mail, Outlook, Gmail, Spark, Superhuman og andre e-postprogrammer" = "Mail, Outlook, Gmail, Spark, Superhuman, and other email apps";
+"Takk for rask levering. Vi tar gjerne en ny prøve i mørk navy før vi bestiller." = "Thanks for the quick delivery. We’d like another sample in dark navy before we order.";
+"Alt annet" = "Everything else";
+"Notater, dokumenter, nettsider og alle andre apper" = "Notes, documents, websites, and all other apps";
+"Husk å ringe regnskapsføreren om innførselsmoms. Lagerfila sendes til Andreas på fredag." = "Remember to call the accountant about import VAT. The inventory file goes to Andreas on Friday.";
+
+/* Stil: de tre stilene */
+"Formell" = "Formal";
+"Stor forbokstav og full tegnsetting" = "Capitalization and full punctuation";
+"Uformell" = "Casual";
+"Uten punktum til slutt" = "No period at the end";
+"Veldig uformell" = "Very casual";
+"Små bokstaver, uten punktum til slutt" = "Lowercase, no period at the end";
+
+/* Stil: siden */
+"Du skriver ikke likt til en venn og til en kunde. Velg tonen for hver type app, så tilpasser Fonem teksten etter hvor markøren står." = "You don’t write the same way to a friend and to a customer. Choose the tone for each type of app, and Fonem adapts the text to where the cursor is.";
+"Gjelder {1}." = "Applies to {1}.";
+"Stil for {1}" = "Style for {1}";
+"I KI-apper og kodeverktøy som Claude, ChatGPT, Cursor og Terminal skriver Fonem alltid med full tegnsetting, så modellen i den andre enden forstår deg best mulig." = "In AI apps and coding tools like Claude, ChatGPT, Cursor, and Terminal, Fonem always writes with full punctuation, so the model on the other end understands you as well as possible.";
+"Type app" = "App type";

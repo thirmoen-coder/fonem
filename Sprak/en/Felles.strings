@@ -1,0 +1,42 @@
+/* Ord og knapper som går igjen i flere filer. */
+"Avbryt" = "Cancel";
+"Lagre" = "Save";
+"Slett" = "Delete";
+"Ferdig" = "Done";
+"Legg til" = "Add";
+"Endre" = "Edit";
+"Fjern" = "Remove";
+"Fortsett" = "Continue";
+"Tilbake" = "Back";
+"Av" = "Off";
+"Kopiert" = "Copied";
+"Åpne Fonem" = "Open Fonem";
+"Åpne Systeminnstillinger" = "Open System Settings";
+"Hjem" = "Home";
+"Innsikt" = "Insights";
+"Ordbok" = "Dictionary";
+"Snarveier" = "Snippets";
+"Stil" = "Style";
+"Møter" = "Meetings";
+"Innstillinger" = "Settings";
+"Mikrofon" = "Microphone";
+"Tilgjengelighet" = "Accessibility";
+"Meg" = "Me";
+"Andre" = "Others";
+"I dag" = "Today";
+"I går" = "Yesterday";
+
+/* Tastenavn (Hurtigtast.swift) */
+"høyre ⌥" = "right ⌥";
+"høyre ⌘" = "right ⌘";
+"ikke valgt" = "not set";
+"midtknappen" = "middle button";
+"museknapp {1}" = "mouse button {1}";
+"mellomrom" = "space";
+"tast {1}" = "key {1}";
+
+/* Lagrede merkelapper som vises på appens språk */
+"Oppfølging" = "Follow-up";
+"Kommando" = "Command";
+"Notatblokk" = "Notepad";
+"Antall ord" = "Words";

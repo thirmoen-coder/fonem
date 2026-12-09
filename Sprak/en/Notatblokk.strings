@@ -1,0 +1,11 @@
+/* Notatblokk.swift */
+
+/* Toppen av notatet («{1} ord» står i SideHjem.strings) */
+"Notatblokk" = "Notepad";
+"1 ord" = "1 word";
+"Kopier alt" = "Copy all";
+"Tøm notatet (⌘Z angrer)" = "Clear the note (⌘Z to undo)";
+"Lukk (esc eller ⌥ S)" = "Close (esc or ⌥ S)";
+
+/* Det tomme notatet */
+"Skriv her, eller hold {1} og snakk." = "Type here, or hold {1} and speak.";

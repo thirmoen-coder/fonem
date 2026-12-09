@@ -1,0 +1,8 @@
+/* Rydding.swift */
+
+/* Sprakmodell.status: hvorfor språkmodellen i macOS ikke kan brukes. Settes inn i setninger og får stor forbokstav der det trengs. */
+"klar" = "ready";
+"Apple Intelligence er slått av" = "Apple Intelligence is turned off";
+"Macen støtter ikke Apple Intelligence" = "this Mac doesn’t support Apple Intelligence";
+"modellen lastes ned av macOS" = "macOS is downloading the model";
+"ikke tilgjengelig" = "not available";

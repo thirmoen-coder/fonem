@@ -1,0 +1,34 @@
+/* Menylinje.swift */
+
+/* Symbolet i menylinja */
+"Fonem — hold {1} for å diktere" = "Fonem — hold {1} to dictate";
+
+/* Statuslinja øverst i menyen */
+"Mangler tillatelser — åpne Fonem" = "Permissions missing — open Fonem";
+"Hold {1} for å diktere" = "Hold {1} to dictate";
+
+/* Menypunktene («Historikk» står i SideHjem.strings, «Notatblokk» i Notatblokk.strings) */
+"Stopp møtenotat ({1})" = "Stop meeting notes ({1})";
+"Start møtenotat" = "Start meeting notes";
+"Lim inn siste diktering" = "Paste last dictation";
+"Lukk notatblokka" = "Close notepad";
+
+/* Mikrofon */
+"Systemets valg" = "System default";
+" (anbefalt)" = " (recommended)";
+
+/* Språk */
+"Språk" = "Language";
+"Norsk bokmål" = "Norwegian Bokmål";
+"Nynorsk" = "Norwegian Nynorsk";
+"Engelsk" = "English";
+"Kjenn igjen selv" = "Detect automatically";
+
+/* Pillen */
+"Plassering av pillen" = "Pill position";
+"Vis pillen igjen" = "Show the pill again";
+"Skjul pillen i én time" = "Hide the pill for an hour";
+
+/* Kortet når et møtenotat startes fra menyen */
+"Møtenotatet er i gang" = "Meeting notes started";
+"Stopp det fra menylinja eller under Møter i Fonem." = "Stop them from the menu bar or under Meetings in Fonem.";

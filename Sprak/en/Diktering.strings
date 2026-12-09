@@ -1,0 +1,51 @@
+/* Diktering.swift */
+
+/* Kort trykk og siste diktering */
+"Hold inne {1} mens du snakker" = "Hold {1} while you speak";
+"Siste diktering ligger på utklippstavla." = "Your last dictation is on the clipboard.";
+
+/* Start: talemodell og mikrofon */
+"Talemodellen er ikke lastet ned" = "The speech model isn’t downloaded";
+"Hent den i Fonem før du dikterer." = "Download it in Fonem before you dictate.";
+"Fikk ikke startet mikrofonen" = "Couldn’t start the microphone";
+"Trådløs mikrofon gir dårligere lyd" = "A wireless microphone gives lower-quality audio";
+"Den innebygde mikrofonen treffer bedre. Bytt i Innstillinger." = "The built-in microphone is more accurate. Switch in Settings.";
+
+/* Mens det tas opp */
+"20 minutter er grensen" = "20 minutes is the limit";
+"Teksten limes inn nå. Start en ny diktering for å fortsette." = "Your text is being pasted now. Start a new dictation to continue.";
+"Ett minutt igjen" = "One minute left";
+"En diktering kan vare i 20 minutter." = "A dictation can last up to 20 minutes.";
+
+/* Stopp og lim inn */
+"Tar litt lenger tid enn vanlig" = "Taking a little longer than usual";
+"Teksten kommer straks." = "Your text is on its way.";
+"Fikk ikke gjort om talen til tekst" = "Couldn’t turn your speech into text";
+"Hørte ingenting" = "Didn’t hear anything";
+"Er mikrofonen dempet, eller er feil mikrofon valgt?" = "Is the microphone muted, or is the wrong microphone selected?";
+"Fant ikke noe tekstfelt" = "No text field found";
+"Teksten er kopiert. Lim den inn med ⌘V." = "The text is copied. Paste it with ⌘V.";
+
+/* Kommandomodus */
+"Kommandomodus trenger Apple Intelligence" = "Command mode needs Apple Intelligence";
+"Språkmodellen på Macen er ikke klar ({1})." = "The language model on this Mac isn’t ready ({1}).";
+"Fikk ikke utført det" = "Couldn’t do that";
+"Prøv igjen med en kortere instruks." = "Try again with a shorter instruction.";
+"Svaret er kopiert. Lim det inn med ⌘V." = "The result is copied. Paste it with ⌘V.";
+
+/* Finpuss */
+"Finpuss trenger Apple Intelligence" = "Polish needs Apple Intelligence";
+"Marker teksten først" = "Select the text first";
+"Marker det du vil pusse, og trykk ⌥ 1." = "Select what you want to polish, then press ⌥ 1.";
+"For mye tekst på én gang" = "Too much text at once";
+"Finpuss tar opptil {1} ord. Marker en mindre del." = "Polish handles up to {1} words. Select a smaller part.";
+"Fikk ikke pusset teksten" = "Couldn’t polish the text";
+"Språkmodellen svarte ikke. Prøv igjen." = "The language model didn’t respond. Try again.";
+"Ingenting å rette" = "Nothing to fix";
+"Forslaget endret på ordene dine og ble forkastet." = "The suggestion changed your words and was discarded.";
+"Finpusset" = "Polished";
+"⌘Z angrer." = "⌘Z undoes it.";
+"Den pussede teksten er kopiert. Lim den inn med ⌘V." = "The polished text is copied. Paste it with ⌘V.";
+
+/* Siste diktering */
+"Ingen diktering å lime inn ennå" = "No dictation to paste yet";

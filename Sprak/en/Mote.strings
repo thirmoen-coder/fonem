@@ -1,0 +1,32 @@
+/* Mote.swift */
+
+/* Kort når et møtenotat ikke kan starte */
+"Talemodellen er ikke lastet ned" = "The speech model isn’t downloaded";
+"Hent den i Fonem før du tar møtenotat." = "Download it in Fonem before you take meeting notes.";
+"Fikk ikke startet mikrofonen" = "Couldn’t start the microphone";
+
+/* Kort mens møtet går og når det er ferdig */
+"Fonem hører bare mikrofonen din" = "Fonem only hears your microphone";
+"Gi tilgang til systemlyd for å få med de andre i samtalen." = "Allow access to system audio to include the others in the call.";
+"Møtenotatet er lagret" = "Meeting notes saved";
+"Du finner det under Møter i Fonem." = "You’ll find them under Meetings in Fonem.";
+"Ingen tale i møtet" = "No speech in the meeting";
+"Notatet ble ikke lagret." = "The notes weren’t saved.";
+
+/* Kort når en samtale oppdages */
+"Samtale i {1}?" = "Call in {1}?";
+"Samtale i {1}" = "Call in {1}";
+"Vil du ta møtenotat? Alt blir på Macen." = "Take meeting notes? Everything stays on your Mac.";
+"Start" = "Start";
+"Møtenotatet er i gang" = "Meeting notes started";
+"Stopp det fra menylinja eller under Møter i Fonem." = "Stop them from the menu bar or under Meetings in Fonem.";
+
+/* Varighet og tittel */
+"under ett minutt" = "under a minute";
+"{1} t {2} min" = "{1} h {2} min";
+"{1} min" = "{1} min";
+"Møte" = "Meeting";
+
+/* Notatet som tekst, til kopiering */
+"Hovedpunkter" = "Key points";
+"Utskrift" = "Transcript";

@@ -1,0 +1,12 @@
+/* Talemotor.swift */
+
+/* Talemodellene i Innstillinger */
+"Nasjonalbibliotekets norske modell. Best balanse mellom presisjon og fart." = "Norwegian model from the National Library of Norway. Best balance of accuracy and speed.";
+"Samme modell uten komprimering. Marginalt mer presis, bruker tre ganger så mye minne." = "The same model without compression. Marginally more accurate, uses three times as much memory.";
+"Mindre norsk modell. Raskest, litt flere feil på vanskelige ord." = "Smaller Norwegian model. Fastest, with a few more errors on difficult words.";
+"OpenAIs flerspråklige modell. Velg denne for engelsk og andre språk." = "OpenAI’s multilingual model. Choose this for English and other languages.";
+
+/* Feil fra talemotoren */
+"Talemodellen «{1}» er ikke lastet ned." = "The speech model “{1}” isn’t downloaded.";
+"Kunne ikke laste talemodellen «{1}»." = "Couldn’t load the speech model “{1}”.";
+"Transkriberingen feilet (kode {1})." = "Transcription failed (code {1}).";

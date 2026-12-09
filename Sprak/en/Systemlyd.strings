@@ -1,0 +1,4 @@
+/* Systemlyd.swift */
+
+/* Feil når lyden fra Macen ikke kan tas opp */
+"Kunne ikke ta opp lyden fra Macen: {1}" = "Couldn’t record audio from your Mac: {1}";

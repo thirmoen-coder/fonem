@@ -1,0 +1,59 @@
+/* Innforing.swift */
+
+/* Rammen: stegviser og knapper */
+"Steg {1} av {2}" = "Step {1} of {2}";
+"Hopp over" = "Skip";
+"Kom i gang" = "Get started";
+
+/* Velkommen */
+"Alt skjer på Macen" = "Everything happens on your Mac";
+"Lyden forlater aldri maskinen. Ingen konto, ingen sky, ingen kostnad." = "Audio never leaves your Mac. No account, no cloud, no cost.";
+"Trent på norsk" = "Trained on Norwegian";
+"Forstår språket ditt" = "Understands your language";
+"Talemodellen kjenner 99 språk, fra engelsk til japansk." = "The speech model knows 99 languages, from English to Japanese.";
+"Modellen fra Nasjonalbiblioteket forstår dialekter, navn og fagord." = "The model from the National Library of Norway understands dialects, names, and technical terms.";
+"Ryddet tekst" = "Cleaned-up text";
+"Nøling og fyllord tas bort, og tonen tilpasses appen du skriver i." = "Hesitations and filler words are removed, and the tone adapts to the app you’re writing in.";
+"Snakk i stedet for å skrive" = "Speak instead of typing";
+"Fonem gjør det du sier om til ferdig tekst, i alle apper. Hold en tast, snakk, slipp." = "Fonem turns what you say into finished text, in any app. Hold a key, speak, release.";
+
+/* Tillatelser */
+"To tillatelser" = "Two permissions";
+"macOS spør før en app får lytte eller skrive. Fonem trenger begge for å virke." = "macOS asks before an app can listen or type. Fonem needs both to work.";
+"For å ta opp det du sier mens du holder hurtigtasten." = "To record what you say while you hold the shortcut.";
+"Gitt" = "Granted";
+"Gi tilgang" = "Grant access";
+"For å høre hurtigtasten og lime inn teksten der du skriver. Slå på Fonem i lista som åpnes, så merker appen det selv." = "To detect the shortcut and paste the text where you’re typing. Turn on Fonem in the list that opens, and the app notices on its own.";
+"Slå på" = "Turn on";
+
+/* Talemodellen */
+"Talemodellen" = "The speech model";
+"Det er den som gjør tale om til tekst. Den ligger på Macen og virker uten nett, så den må lastes ned én gang." = "This is what turns speech into text. It lives on your Mac and works offline, so it has to be downloaded once.";
+"Modellen er på plass." = "The model is installed.";
+
+/* Hurtigtast */
+"Velg hurtigtast" = "Choose a shortcut";
+"Tasten du holder inne mens du snakker. Velg en du ikke bruker til noe annet." = "The key you hold while you speak. Choose one you don’t use for anything else.";
+"{1} kjører også" = "{1} is also running";
+"Lytter den på samme tast, starter begge samtidig. Avslutt den, eller velg en annen tast over." = "If it listens for the same key, both start at once. Quit it, or choose a different key above.";
+"Avslutt {1}" = "Quit {1}";
+"Emojivelgeren på fn er slått av" = "The emoji picker on fn is turned off";
+"Fonem har satt «Trykk 🌐-tasten for å» til «Ikke gjør noe» i macOS, så fn bare styrer dikteringen. Du kan slå det på igjen under Innstillinger." = "Fonem has set “Press 🌐 key to” to “Do Nothing” in macOS, so fn only controls dictation. You can turn it back on in Settings.";
+"macOS gjør også noe når du trykker fn" = "macOS also does something when you press fn";
+"Sett «Trykk 🌐-tasten for å» til «Ikke gjør noe» i Tastatur, ellers kan emojivelgeren dukke opp." = "Set “Press 🌐 key to” to “Do Nothing” in Keyboard settings, or the emoji picker may appear.";
+"Åpne Tastatur" = "Open Keyboard settings";
+
+/* Prøv selv */
+"Prøv selv" = "Try it yourself";
+"Klikk i feltet, hold {1} og si en setning eller to. Slipp når du er ferdig." = "Click in the field, hold {1}, and say a sentence or two. Release when you’re done.";
+"Teksten din dukker opp her …" = "Your text appears here…";
+"Prøvefelt" = "Practice field";
+"Noe mangler fortsatt. Gå tilbake og fullfør stegene, så virker dikteringen." = "Something is still missing. Go back and complete the steps, and dictation will work.";
+"Lytter …" = "Listening…";
+"Skriver …" = "Writing…";
+"Det virker. Sånn dikterer du i alle apper." = "It works. That’s how you dictate in any app.";
+"Tips: dobbelttrykk {1} for å diktere uten å holde." = "Tip: Double-press {1} to dictate hands-free.";
+
+"Språket du snakker" = "The language you speak";
+"Står bryteren på uten at det virker? Da husker macOS en eldre utgave av Fonem. Trykk Rett opp, og slå den på igjen." = "Is the switch on but nothing happens? macOS remembers an older version of Fonem. Press Fix, then turn it on again.";
+"Rett opp" = "Fix";

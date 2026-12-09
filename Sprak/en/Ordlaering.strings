@@ -1,0 +1,9 @@
+/* Ordlaering.swift */
+
+/* Kortet som foreslår et ord til ordboka */
+"Legg «{1}» til i ordboka?" = "Add “{1}” to the dictionary?";
+"Da blir «{1}» til «{2}» heretter." = "“{1}” will become “{2}” from now on.";
+"Da kjenner Fonem igjen ordet neste gang." = "Fonem will recognize the word next time.";
+
+/* Kvitteringen når ordet er lagt til */
+"«{1}» ligger i ordboka" = "“{1}” is in the dictionary";
