@@ -54,7 +54,9 @@ Because you build the app on your own Mac, macOS opens it without the
   ```
 
   Then run `zsh bygg.sh installer` again. `xcrun --show-sdk-version` should
-  say 26 or higher.
+  say 26 or higher. `bygg.sh` picks a newer set of tools by itself when one is
+  installed next to an old Xcode, and with Xcode you can also update it in the
+  App Store.
 - **Fonem needs macOS 26**: update macOS first. Fonem uses the on-device
   language model and Liquid Glass, which arrived in macOS 26.
 

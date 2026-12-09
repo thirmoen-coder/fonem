@@ -56,11 +56,25 @@ if (( ${MACOS_NAA%%.*} < ${MIN_MACOS%%.*} )); then
   exit 1
 fi
 SDK_NAA="$(xcrun --show-sdk-version 2>/dev/null || echo 0)"
+# The selected tools may be an old Xcode or old Command Line Tools while a newer
+# set is installed next to them. Use the first one that has a new enough SDK.
+if (( ${SDK_NAA%%.*} < ${MIN_MACOS%%.*} )); then
+  for KANDIDAT in /Library/Developer/CommandLineTools /Applications/Xcode*.app/Contents/Developer(N); do
+    V="$(DEVELOPER_DIR="$KANDIDAT" xcrun --show-sdk-version 2>/dev/null || echo 0)"
+    if (( ${V%%.*} >= ${MIN_MACOS%%.*} )); then
+      export DEVELOPER_DIR="$KANDIDAT"
+      echo "▸ Using the build tools in $KANDIDAT (macOS SDK $V)"
+      SDK_NAA="$V"
+      break
+    fi
+  done
+fi
 if (( ${SDK_NAA%%.*} < ${MIN_MACOS%%.*} )); then
   echo "✗ Your Command Line Tools are too old (macOS SDK $SDK_NAA, Fonem needs ${MIN_MACOS%%.*} or later)." >&2
   echo "  Update them in System Settings → General → Software Update, or reinstall them:" >&2
   echo "    sudo rm -rf /Library/Developer/CommandLineTools" >&2
   echo "    xcode-select --install" >&2
+  echo "  If you use Xcode, update it in the App Store instead." >&2
   echo "  Then run this command again." >&2
   exit 1
 fi
