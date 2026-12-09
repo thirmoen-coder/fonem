@@ -206,18 +206,30 @@ final class Opptaker: @unchecked Sendable {
     // med maskinvaren (AirPods og USB-mikrofoner bytter ofte format idet opptaket starter) får
     // AVAudioEngine til å kaste et Objective-C-unntak som stopper hele appen. Omformeren lages
     // i taImot ut fra bufferne som faktisk kommer.
-    inn.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-      self?.taImot(buffer)
+    // Lydmotoren kan kaste Objective-C-unntak (ingen mikrofon, et format den ikke godtar).
+    // FonemFang gjør dem om til en vanlig feil, så appen viser en beskjed i stedet for å stoppe.
+    var startfeil: Error?
+    if let unntak = FonemFang({
+      inn.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+        self?.taImot(buffer)
+      }
+      m.prepare()
+      do { try m.start() } catch { startfeil = error }
+    }) {
+      logg("Lydmotoren kastet et unntak ved oppstart: \(unntak)")
+      _ = FonemFang { inn.removeTap(onBus: 0); m.stop() }
+      throw Opptaksfeil.ingenMikrofon
     }
-    m.prepare()
-    do { try m.start() } catch {
-      inn.removeTap(onBus: 0)
-      throw Opptaksfeil.kunneIkkeStarte(error.localizedDescription)
+    if let startfeil {
+      _ = FonemFang { inn.removeTap(onBus: 0) }
+      throw Opptaksfeil.kunneIkkeStarte(startfeil.localizedDescription)
     }
     // Bytter lydenheten under opptaket, stopper motoren. Start den igjen så opptaket fortsetter.
     let vakt = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: m, queue: nil) { [weak m] _ in
       guard let m, !m.isRunning else { return }
-      do { try m.start() } catch { logg("Kunne ikke starte opptaket igjen etter enhetsbytte: \(error.localizedDescription)") }
+      if let unntak = FonemFang({
+        do { try m.start() } catch { logg("Kunne ikke starte opptaket igjen etter enhetsbytte: \(error.localizedDescription)") }
+      }) { logg("Lydmotoren kastet et unntak etter enhetsbytte: \(unntak)") }
     }
     las.lock()
     endring = vakt
@@ -243,8 +255,7 @@ final class Opptaker: @unchecked Sendable {
     t?.cancel()
     if let vakt { NotificationCenter.default.removeObserver(vakt) }
     if let m {
-      m.inputNode.removeTap(onBus: 0)
-      m.stop()
+      if let unntak = FonemFang({ m.inputNode.removeTap(onBus: 0); m.stop() }) { logg("Lydmotoren kastet et unntak ved stopp: \(unntak)") }
     }
     las.lock(); defer { las.unlock() }
     nivaa = 0

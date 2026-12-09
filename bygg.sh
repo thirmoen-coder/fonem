@@ -34,7 +34,7 @@ cd "${0:A:h}"
 
 NAVN="Fonem"
 BUNT="app.fonem.Fonem"
-VERSJON="1.0.2"
+VERSJON="1.0.3"
 BYGGNR="$(date +%Y%m%d%H%M)"
 MIN_MACOS="26.0"
 UT="bygg"
@@ -95,9 +95,12 @@ echo "▸ $NAVN.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 
+# Broen som fanger Objective-C-unntak fra lydmotoren (se Kilde/Unntak.h).
+nice -n 15 clang -fobjc-arc -O2 -target "arm64-apple-macos$MIN_MACOS" -c Kilde/Unntak.m -o "$UT/obj/Unntak.o"
 nice -n 15 swiftc -swift-version 5 -O -wmo -target "arm64-apple-macos$MIN_MACOS" \
   -F Rammeverk -framework whisper \
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+  -import-objc-header Kilde/Unntak.h "$UT/obj/Unntak.o" \
   Kilde/*.swift -o "$APP/Contents/MacOS/$NAVN"
 
 # Talemotoren: bare Apple Silicon-delen følger med.
