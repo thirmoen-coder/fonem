@@ -41,6 +41,23 @@ Website: https://fonem.app
 Because you build the app on your own Mac, macOS opens it without the
 "could not verify" warning.
 
+### If the build fails
+
+- **`no such module 'FoundationModels'`** or **Command Line Tools are too old**:
+  the tools on your Mac are from before macOS 26, and `xcode-select --install`
+  does not update tools that are already installed. Update them in System
+  Settings → General → Software Update, or reinstall them:
+
+  ```sh
+  sudo rm -rf /Library/Developer/CommandLineTools
+  xcode-select --install
+  ```
+
+  Then run `zsh bygg.sh installer` again. `xcrun --show-sdk-version` should
+  say 26 or higher.
+- **Fonem needs macOS 26**: update macOS first. Fonem uses the on-device
+  language model and Liquid Glass, which arrived in macOS 26.
+
 ### Updating
 
 ```sh

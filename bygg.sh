@@ -46,6 +46,24 @@ if ! command -v swiftc >/dev/null 2>&1; then
   echo "✗ swiftc was not found. Install the Xcode Command Line Tools: xcode-select --install" >&2
   exit 1
 fi
+if [[ "$(uname -m)" != "arm64" ]]; then
+  echo "✗ Fonem needs a Mac with Apple Silicon (M1 or later)." >&2
+  exit 1
+fi
+MACOS_NAA="$(sw_vers -productVersion)"
+if (( ${MACOS_NAA%%.*} < ${MIN_MACOS%%.*} )); then
+  echo "✗ Fonem needs macOS ${MIN_MACOS%%.*} or later. This Mac runs macOS $MACOS_NAA." >&2
+  exit 1
+fi
+SDK_NAA="$(xcrun --show-sdk-version 2>/dev/null || echo 0)"
+if (( ${SDK_NAA%%.*} < ${MIN_MACOS%%.*} )); then
+  echo "✗ Your Command Line Tools are too old (macOS SDK $SDK_NAA, Fonem needs ${MIN_MACOS%%.*} or later)." >&2
+  echo "  Update them in System Settings → General → Software Update, or reinstall them:" >&2
+  echo "    sudo rm -rf /Library/Developer/CommandLineTools" >&2
+  echo "    xcode-select --install" >&2
+  echo "  Then run this command again." >&2
+  exit 1
+fi
 if [[ ! -f Rammeverk/whisper.framework/Versions/A/whisper ]]; then
   echo "✗ Rammeverk/whisper.framework is missing. See NOTICE.md for where it comes from." >&2
   exit 1
