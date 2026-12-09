@@ -137,6 +137,9 @@ final class AppModel: ObservableObject {
   /// The user has asked for Accessibility in this session without it taking effect. Then «Rett opp» (Fix) is shown.
   @Published var accessAttempted = false
   @Published var isListening = false
+  /// Other copies of Fonem on this Mac. macOS can list each of them under Accessibility, and the switch
+  /// that is turned on may belong to another copy than the one running.
+  @Published var otherCopies: [String] = []
   @Published var models: [ModelStatus] = []
   @Published var microphones: [AudioDevice] = []
   @Published var defaultMicrophone = ""
@@ -211,6 +214,7 @@ final class AppModel: ObservableObject {
     new(\.microphone, isDemo ? "gitt" : Permissions.microphone)
     new(\.accessibility, isDemo || Permissions.hasAccessibility)
     new(\.isListening, isDemo || Dictation.shared.hotkeyRunning)
+    new(\.otherCopies, isDemo || accessibility ? [] : Permissions.otherCopies)
     new(\.models, ModelCatalog.all.map { ModelStatus(info: $0, installed: ModelCatalog.isInstalled($0), selected: $0.id == input.model) })
     new(\.microphones, AudioDevices.inputs())
     new(\.defaultMicrophone, AudioDevices.defaultInput()?.name ?? "")
@@ -639,13 +643,7 @@ final class AppModel: ObservableObject {
   }
 
   /// Quits and reopens the app, so a new language takes effect.
-  func restart() {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/bin/sh")
-    p.arguments = ["-c", "sleep 0.8; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
-    try? p.run()
-    NSApp.terminate(nil)
-  }
+  func restart() { AppCore.relaunch() }
 
   // MARK: Hotkey
 

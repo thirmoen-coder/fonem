@@ -57,3 +57,4 @@
 "Språket du snakker" = "The language you speak";
 "Står bryteren på uten at det virker? Da husker macOS en eldre utgave av Fonem. Trykk Rett opp, og slå den på igjen." = "Is the switch on but nothing happens? macOS remembers an older version of Fonem. Press Fix, then turn it on again.";
 "Rett opp" = "Fix";
+"Det finnes flere kopier av Fonem på Macen ({1}). Bryteren du slo på kan høre til en annen kopi. Slett de andre, trykk Rett opp og slå den på igjen." = "There are several copies of Fonem on this Mac ({1}). The switch you turned on may belong to another copy. Delete the others, press Fix and turn it on again.";

@@ -207,14 +207,16 @@ struct PermissionsStep: View {
       }
       Requirement(
         heading: t("Tilgjengelighet"),
-        text: !m.accessibility && m.accessAttempted
+        text: !m.accessibility && !m.otherCopies.isEmpty
+          ? t("Det finnes flere kopier av Fonem på Macen (\(m.otherCopies.joined(separator: ", "))). Bryteren du slo på kan høre til en annen kopi. Slett de andre, trykk Rett opp og slå den på igjen.")
+          : !m.accessibility && m.accessAttempted
           ? t("Står bryteren på uten at det virker? Da husker macOS en eldre utgave av Fonem. Trykk Rett opp, og slå den på igjen.")
           : t("For å høre hurtigtasten og lime inn teksten der du skriver. Slå på Fonem i lista som åpnes, så merker appen det selv.")
       ) {
         if m.accessibility {
           DoneLabel(text: t("Gitt"))
         } else {
-          if m.accessAttempted { Button(t("Rett opp")) { m.fixAccessibility() }.capsuleButton() }
+          if m.accessAttempted || !m.otherCopies.isEmpty { Button(t("Rett opp")) { m.fixAccessibility() }.capsuleButton() }
           Button(t("Slå på")) { m.requestAccessibility() }.capsuleButton(prominent: m.microphone == "gitt")
         }
       }

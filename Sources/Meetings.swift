@@ -59,14 +59,63 @@ final class CallWatcher: @unchecked Sendable {
   ]
 
   /// Finds the call in a list of audio processes. Dedicated call apps take precedence over browsers.
-  static func find(_ processes: [AudioProcesses.AudioProcess], ownPID: pid_t = getpid()) -> Call? {
+  ///
+  /// A meeting in a browser tab is also recognised by the title of the browser's window while the
+  /// browser has audio running. That also finds a call where the browser is not using the
+  /// microphone, for example one you joined muted or with the microphone off. `titles` gives the window
+  /// titles of a browser by its name; the titles are only matched here, never stored or logged.
+  static func find(_ processes: [AudioProcesses.AudioProcess], ownPID: pid_t = getpid(),
+                   titles: (String) -> [String] = { _ in [] }) -> Call? {
     var browser: Call?
     for p in processes where p.usesMicrophone && p.pid != ownPID {
       guard let k = known.first(where: { p.bundleID.hasPrefix($0.start) }) else { continue }
       if !k.browser { return Call(app: k.name, browser: false) }
       if browser == nil { browser = Call(app: k.name, browser: true) }
     }
+    var asked = Set<String>()
+    for k in known where k.browser && !asked.contains(k.name) {
+      guard processes.contains(where: { $0.pid != ownPID && $0.bundleID.hasPrefix(k.start) && ($0.usesMicrophone || $0.isPlayingAudio) }) else { continue }
+      asked.insert(k.name)
+      if let service = titles(k.name).lazy.compactMap(service(inTitle:)).first { return Call(app: service, browser: true) }
+    }
     return browser
+  }
+
+  /// The meeting service a browser window's title belongs to (the title is that of the tab in front).
+  static func service(inTitle title: String) -> String? {
+    let s = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    // Google Meet: «Meet – abc-defg-hij» (or the meeting's name) while you are in or about to join a call.
+    if s.range(of: #"^Meet\s*[-–—]\s*\S"#, options: .regularExpression) != nil { return "Google Meet" }
+    if s.range(of: #"\bZoom Meeting\b"#, options: .regularExpression) != nil { return "Zoom" }
+    return nil
+  }
+
+  /// Is any browser busy with audio (playing or recording)? A browser call is then not over,
+  /// so muting yourself for a while does not end it.
+  static func browserBusy(_ processes: [AudioProcesses.AudioProcess], ownPID: pid_t = getpid()) -> Bool {
+    processes.contains { p in
+      p.pid != ownPID && (p.usesMicrophone || p.isPlayingAudio) && known.contains { $0.browser && p.bundleID.hasPrefix($0.start) }
+    }
+  }
+
+  /// The window titles of a running browser, read with Accessibility. Empty without that permission.
+  static func windowTitles(browser name: String) -> [String] {
+    guard AXIsProcessTrusted() else { return [] }
+    let starts = known.filter { $0.name == name }.map(\.start)
+    var out: [String] = []
+    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+      guard let id = app.bundleIdentifier, starts.contains(where: { id.hasPrefix($0) }) else { continue }
+      let el = AXUIElementCreateApplication(app.processIdentifier)
+      AXUIElementSetMessagingTimeout(el, 0.5)
+      var windows: CFTypeRef?
+      guard AXUIElementCopyAttributeValue(el, kAXWindowsAttribute as CFString, &windows) == .success,
+            let list = windows as? [AXUIElement] else { continue }
+      for w in list.prefix(20) {
+        var title: CFTypeRef?
+        if AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &title) == .success, let t = title as? String { out.append(t) }
+      }
+    }
+    return out
   }
 
   private var candidate: Call?
@@ -84,10 +133,16 @@ final class CallWatcher: @unchecked Sendable {
 
   /// One round with what was found now. A call must last a little before it is announced
   /// (longer in browsers, where the microphone is also used for other things), and be gone a little before it is over.
-  func round(_ found: Call?) -> Event {
+  func round(_ found: Call?, browserBusy: Bool = false) -> Event {
     lock.lock(); defer { lock.unlock() }
-    if notified != nil {
+    if let n = notified {
       if found != nil {
+        gone = 0
+        return .noChange
+      }
+      // A browser call is not over while the browser still has audio running: you may just be muted,
+      // or have the meeting's tab in the background. It ends 8 seconds after the browser goes quiet.
+      if n.browser && browserBusy {
         gone = 0
         return .noChange
       }
@@ -119,7 +174,9 @@ final class CallWatcher: @unchecked Sendable {
     k.schedule(deadline: .now() + 3, repeating: 2.0, leeway: .milliseconds(300))
     k.setEventHandler { [weak self] in
       guard let self else { return }
-      switch self.round(Self.find(AudioProcesses.all())) {
+      let processes = AudioProcesses.all()
+      let found = Self.find(processes, titles: Self.windowTitles(browser:))
+      switch self.round(found, browserBusy: Self.browserBusy(processes)) {
       case .noChange: break
       case .started(let s): DispatchQueue.main.async { self.onCall?(s) }
       case .ended: DispatchQueue.main.async { self.onEnd?() }
@@ -473,7 +530,7 @@ enum Meetings {
       return
     }
     let callTitle = s.browser ? t("Samtale i \(s.app)?") : t("Samtale i \(s.app)")
-    Dictation.shared.showCard(Card(heading: callTitle, text: t("Vil du ta møtenotat? Alt blir på Macen."), button: t("Start"), handling: "start-mote", seconds: 14))
+    Dictation.shared.showCard(Card(heading: callTitle, text: t("Vil du ta møtenotat? Alt blir på Macen."), button: t("Start"), handling: "start-mote", seconds: 30))
   }
 
   /// The buttons in the cards that concern meetings. True when the action was taken.

@@ -70,6 +70,16 @@ final class Dictation {
   private var lastText = ""
   private var bluetoothWarnedAt: Date?
   private var accessWatcher: Timer?
+  private var failedStarts = 0
+
+  /// The app may open itself again for the sake of Accessibility, but never in a loop, and never during tests.
+  static func mayRelaunchForAccess(now: Date = Date(), defaults: UserDefaults = .standard) -> Bool {
+    guard ProcessInfo.processInfo.environment["FONEM_DATA"] == nil else { return false }
+    let key = "tilgangOmstart"
+    if let last = defaults.object(forKey: key) as? Date, now.timeIntervalSince(last) < 600 { return false }
+    defaults.set(now, forKey: key)
+    return true
+  }
 
   static let rate = SpeechEngine.rate
   private static let maxSeconds = 20.0 * 60
@@ -90,7 +100,20 @@ final class Dictation {
     accessWatcher = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
       guard let self, !self.listeningDisabled else { return }
       if AXIsProcessTrusted() {
-        if !self.hotkey.isRunning { self.hotkey.start() }
+        if !self.hotkey.isRunning {
+          if self.hotkey.start() {
+            self.failedStarts = 0
+            AppCore.stateChanged()
+          } else {
+            self.failedStarts += 1
+            // macOS says yes, but the listener cannot start: some Macs only let it start after the app is opened
+            // again once access has been given. Fonem does that itself, at most once every ten minutes.
+            if self.failedStarts >= 2, Self.mayRelaunchForAccess() {
+              log("Accessibility is on, but the hotkey cannot listen: opening Fonem again.")
+              AppCore.relaunch(quietly: !MainWindow.shared.isShown)
+            }
+          }
+        }
       } else if self.hotkey.isRunning {
         self.hotkey.halt()
         // Without the listener, no release event ever arrives: end a recording that is being held.

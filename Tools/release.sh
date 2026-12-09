@@ -5,6 +5,7 @@
 #    zsh Tools/release.sh
 #
 #    build/Fonem.zip (+ .sha256)  → the GitHub release v<VERSION> in thirmoen-coder/fonem
+#    build/Fonem.dmg (+ .sha256)  → the same app as a disk image, kept beside it on this Mac
 #    NOTICE.md                   → nettside/public/licenses.txt
 #
 #  The install line on fonem.app (nettside/public/install.sh) always fetches
@@ -26,10 +27,11 @@ if [[ -z "${FONEM_SIGNER:-}" ]]; then
   fi
 fi
 
-zsh build.sh app
-rm -f build/Fonem.zip build/Fonem.zip.sha256
+# The app and the DMG come from one and the same build, so the zip on GitHub and the DMG hold the same app.
+zsh build.sh
+rm -f build/Fonem.zip build/Fonem.zip.sha256 build/Fonem.dmg.sha256
 ditto -c -k --keepParent build/Fonem.app build/Fonem.zip
-(cd bygg && shasum -a 256 Fonem.zip > Fonem.zip.sha256)
+(cd build && shasum -a 256 Fonem.zip > Fonem.zip.sha256 && shasum -a 256 Fonem.dmg > Fonem.dmg.sha256)
 cp NOTICE.md nettside/public/licenses.txt
 
 if gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1; then

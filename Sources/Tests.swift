@@ -299,10 +299,15 @@ enum Tests {
       let all = AudioProcesses.all()
       print("\(all.count) processes known to the audio system")
       for p in all where p.usesMicrophone || p.isPlayingAudio {
-        print("  \(p.bundleID.isEmpty ? "pid \(p.pid)" : p.bundleID) · \(p.usesMicrophone ? "bruker mikrofonen" : "") \(p.isPlayingAudio ? "spiller lyd" : "")")
+        print("  \(p.bundleID.isEmpty ? "pid \(p.pid)" : p.bundleID) · \(p.usesMicrophone ? "uses the microphone" : "") \(p.isPlayingAudio ? "plays audio" : "")")
       }
-      if let s = CallWatcher.find(all) { print("call: \(s.app)\(s.browser ? " (nettleser)" : "")") } else { print("call: none") }
+      // Window titles are matched, never printed.
+      if let s = CallWatcher.find(all, titles: CallWatcher.windowTitles(browser:)) { print("call: \(s.app)\(s.browser ? " (browser)" : "")") } else { print("call: none") }
+      print("browser busy with audio: \(CallWatcher.browserBusy(all))")
       return true
+    }
+    if arg.contains("--test-samtalevakt") {
+      exit(testCallWatcher() ? 0 : 1)
     }
     if arg.contains("--test-samtale") {
       testCall()
@@ -1260,10 +1265,10 @@ enum Tests {
     let visibleArea = NSRect(x: 0, y: 70, width: 1512, height: 874)   // Dock at the bottom (70), menu bar at the top (38)
     check("bottom: centered, just above the Dock", r(Overlay.blockSize(.bottom, screen: screen, visibleArea: visibleArea)), "526,70 460x250")
     check("top: centered, just below the menu bar", r(Overlay.blockSize(.top, screen: screen, visibleArea: visibleArea)), "526,694 460x250")
-    check("left: against the edge, the drop vertically centered", r(Overlay.blockSize(.left, screen: screen, visibleArea: visibleArea)), "0,477 460x250")
-    check("right: against the edge", r(Overlay.blockSize(.right, screen: screen, visibleArea: visibleArea)), "1052,477 460x250")
+    check("left: against the edge, the pill vertically centered", r(Overlay.blockSize(.left, screen: screen, visibleArea: visibleArea)), "0,382 460x250")
+    check("right: against the edge", r(Overlay.blockSize(.right, screen: screen, visibleArea: visibleArea)), "1052,382 460x250")
     let dockLeft = NSRect(x: 80, y: 0, width: 1432, height: 944)
-    check("left with the Dock on the left side: inside the Dock", r(Overlay.blockSize(.left, screen: screen, visibleArea: dockLeft)), "80,442 460x250")
+    check("left with the Dock on the left side: inside the Dock", r(Overlay.blockSize(.left, screen: screen, visibleArea: dockLeft)), "80,347 460x250")
     check("bottom with the Dock on the side: all the way down to the edge", r(Overlay.blockSize(.bottom, screen: screen, visibleArea: dockLeft)), "526,0 460x250")
     let supportRun = NSRect(x: 1512, y: -200, width: 2560, height: 1440)   // a screen to the right
     check("top of another screen", r(Overlay.blockSize(.top, screen: supportRun, visibleArea: NSRect(x: 1512, y: -200, width: 2560, height: 1415))), "2562,965 460x250")
@@ -1277,19 +1282,19 @@ enum Tests {
       m.placement = p
       m.phase = phase
       m.hovering = hovering
-      return Overlay.hitAreas(p, panel: f, pill: m.pill, pillVisible: true, idle: phase == .idle, hovering: hovering, cardHeight: card).map(r).joined(separator: " | ")
+      return Overlay.hitAreas(p, panel: f, pill: m.pill, pillVisible: true, idle: phase == .idle, hovering: hovering, card: card > 0 ? CGSize(width: m.cardWidth, height: card) : .zero).map(r).joined(separator: " | ")
     }
     check("zone at the bottom at rest", zones(.bottom), "1161,500 138x32")
     check("zone at the top at rest: at the top edge", zones(.top), "1161,718 138x32")
-    check("zone on the left at rest: narrow, at the edge", zones(.left), "1000,500 31x60")
-    check("zone on the right at rest: narrow, at the edge", zones(.right), "1429,500 31x60")
-    check("zone on the left with the pointer over it: wide, same height", zones(.left, hovering: true), "1000,500 138x60")
-    check("zone on the right with the pointer over it", zones(.right, hovering: true), "1322,500 138x60")
+    check("zone on the left at rest: narrow, at the edge", zones(.left), "1000,595 31x60")
+    check("zone on the right at rest: narrow, at the edge", zones(.right), "1429,595 31x60")
+    check("zone on the left with the pointer over it: the pill stands upright", zones(.left, hovering: true), "1000,558 50x134")
+    check("zone on the right with the pointer over it", zones(.right, hovering: true), "1410,558 50x134")
     check("card at the bottom: above the pill", zones(.bottom, card: 60), "1161,500 138x32 | 1040,523 380x68")
     check("card at the top: below the pill", zones(.top, card: 60), "1161,718 138x32 | 1040,659 380x68")
-    check("card on the left: from the edge inward", zones(.left, card: 60), "1000,500 31x60 | 1004,558 380x68")
-    check("card on the right: from the edge inward", zones(.right, card: 60), "1429,500 31x60 | 1076,558 380x68")
-    check("hands-free on the right: the buttons can be clicked", zones(.right, phase: .handsFree), "1294,500 166x52")
+    check("card on the left: beside the pill, centred on it", zones(.left, card: 60), "1000,595 31x60 | 1023,591 272x68")
+    check("card on the right: beside the pill, centred on it", zones(.right, card: 60), "1429,595 31x60 | 1165,591 272x68")
+    check("hands-free on the right: upright, the buttons can be clicked", zones(.right, phase: .handsFree), "1404,544 56x162")
     check("the left and right zones are mirror images", zones(.left, hovering: true, card: 40).split(separator: "|").count == zones(.right, hovering: true, card: 40).split(separator: "|").count ? "ja" : "nei", "ja")
 
     print("\n\(total - failure) of \(total) passed")
@@ -1297,6 +1302,44 @@ enum Tests {
   }
 
   // MARK: Meetings
+
+  /// The call watcher without audio or windows: which processes and window titles count as a call, and when it starts and ends.
+  static func testCallWatcher() -> Bool {
+    var failure: [String] = []
+    func check(_ ok: Bool, _ subtitle: String) {
+      print("\(ok ? "✓" : "✗") \(subtitle)")
+      if !ok { failure.append(subtitle) }
+    }
+    typealias P = AudioProcesses.AudioProcess
+    let chromeMic = P(pid: 11, bundleID: "com.google.Chrome.helper", usesMicrophone: true, isPlayingAudio: false)
+    let chromeSound = P(pid: 11, bundleID: "com.google.Chrome.helper", usesMicrophone: false, isPlayingAudio: true)
+    let safariSound = P(pid: 14, bundleID: "com.apple.WebKit.GPU", usesMicrophone: false, isPlayingAudio: true)
+    let zoom = P(pid: 10, bundleID: "us.zoom.xos", usesMicrophone: true, isPlayingAudio: true)
+    let meet = { (name: String) in name == "Chrome" ? ["Inbox (3) - Gmail", "Meet – abc-defg-hij"] : [] }
+    let none = { (_: String) in [String]() }
+    check(CallWatcher.service(inTitle: "Meet – abc-defg-hij") == "Google Meet", "a Meet call is recognised by its title")
+    check(CallWatcher.service(inTitle: "Meet - Weekly sync") == "Google Meet", "also with a hyphen and the meeting's name")
+    check(CallWatcher.service(inTitle: "Google Meet") == nil, "the Meet start page is not a call")
+    check(CallWatcher.service(inTitle: "Meeting notes - Google Docs") == nil && CallWatcher.service(inTitle: "Meetup") == nil, "other titles with «Meet» are not a call")
+    check(CallWatcher.find([chromeSound], titles: meet) == CallWatcher.Call(app: "Google Meet", browser: true), "a muted Meet call in Chrome is found by the title while Chrome plays audio")
+    check(CallWatcher.find([chromeSound], titles: none) == nil, "Chrome playing audio without a meeting title is not a call")
+    check(CallWatcher.find([], titles: meet) == nil, "a Meet tab without any audio running is not a call")
+    check(CallWatcher.find([chromeMic], titles: meet)?.app == "Google Meet", "with the microphone on, the call is named after the service")
+    check(CallWatcher.find([chromeMic], titles: none) == CallWatcher.Call(app: "Chrome", browser: true), "the microphone alone still counts, as before")
+    check(CallWatcher.find([safariSound], titles: { $0 == "Safari" ? ["Meet – abc-defg-hij"] : [] })?.app == "Google Meet", "Safari's audio process is matched to Safari's windows")
+    check(CallWatcher.find([chromeSound, zoom], titles: meet)?.app == "Zoom", "a call app using the microphone still takes precedence")
+    check(CallWatcher.browserBusy([chromeSound]) && !CallWatcher.browserBusy([zoom]) && !CallWatcher.browserBusy([]), "a browser with audio running counts as busy, a call app does not")
+    let w = CallWatcher()
+    let m = CallWatcher.Call(app: "Google Meet", browser: true)
+    check((0..<3).allSatisfy { _ in w.round(m) == .noChange } && w.round(m) == .started(m), "a browser call is announced after four rounds")
+    check((0..<600).allSatisfy { _ in w.round(nil, browserBusy: true) == .noChange }, "a muted browser call does not end while the browser has audio running")
+    check((0..<3).allSatisfy { _ in w.round(nil) == .noChange } && w.round(nil) == .ended, "it ends 8 seconds after the browser goes quiet")
+    let w2 = CallWatcher()
+    _ = (0..<4).map { _ in w2.round(m) }
+    check((0..<3).allSatisfy { _ in w2.round(nil) == .noChange } && w2.round(nil) == .ended, "without any browser audio it ends after 8 seconds, as before")
+    print(failure.isEmpty ? "✓ passed" : "✗ \(failure.count) failed")
+    return failure.isEmpty
+  }
 
   /// The call watcher and the echo filter (without audio), and then a whole meeting: «meg» (me) from an audio file through
   /// the recorder, «andre» (others) from an audio file played on the Mac and captured as system audio.
@@ -2080,8 +2123,8 @@ enum Tests {
         switch o.model.placement {
         case .bottom: return NSPoint(x: f.midX, y: f.minY + 12)
         case .top: return NSPoint(x: f.midX, y: f.maxY - 12)
-        case .left: return NSPoint(x: f.minX + 12, y: f.minY + 30)
-        case .right: return NSPoint(x: f.maxX - 12, y: f.minY + 30)
+        case .left: return NSPoint(x: f.minX + 12, y: f.midY)
+        case .right: return NSPoint(x: f.maxX - 12, y: f.midY)
         }
       }
       func drag(_ name: String, to: @escaping (NSRect) -> NSPoint, expected: PillPosition, _ sa: @escaping () -> Void) {

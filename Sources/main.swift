@@ -36,6 +36,15 @@ enum AppCore {
     stateChanged()
   }
 
+  /// Quits and opens the app again. `quietly` starts it in the menu bar only, without the window.
+  static func relaunch(quietly: Bool = false) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = ["-c", quietly ? "sleep 0.8; /usr/bin/open \"$0\" --args --stille" : "sleep 0.8; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+    try? p.run()
+    NSApp.terminate(nil)
+  }
+
   static func stateChanged() {
     Overlay.shared.refresh()
     MenuBar.shared.refresh()
@@ -333,8 +342,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 let arguments = Array(CommandLine.arguments.dropFirst())
 if !Tests.execute(arguments) {
   // Only one instance at a time: if Fonem is already running, it is brought forward instead.
+  // (A demo of the pill with test data may run beside the real app: it neither listens nor pastes.)
   let me = NSRunningApplication.current
-  if let id = Bundle.main.bundleIdentifier,
+  let pillDemo = arguments.contains("--demo-pille") && ProcessInfo.processInfo.environment["FONEM_DATA"] != nil
+  if !pillDemo, let id = Bundle.main.bundleIdentifier,
     let supportRun = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0.processIdentifier != me.processIdentifier })
   {
     supportRun.activate()

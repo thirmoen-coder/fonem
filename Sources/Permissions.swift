@@ -29,6 +29,18 @@ enum Permissions {
 
   static var hasAccessibility: Bool { AXIsProcessTrusted() }
 
+  /// Where other copies of Fonem lie (the same app ID, another place on the disk), shortened for display.
+  /// The disk image and the Trash are left out: they are not what the user turned on.
+  static var otherCopies: [String] {
+    guard let id = Bundle.main.bundleIdentifier else { return [] }
+    let own = Bundle.main.bundleURL.resolvingSymlinksInPath().path
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    return NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id)
+      .map { $0.resolvingSymlinksInPath().path }
+      .filter { $0 != own && !$0.contains("/.Trash/") && !$0.hasPrefix("/Volumes/") && !$0.contains("/AppTranslocation/") }
+      .map { $0.hasPrefix(home) ? "~" + $0.dropFirst(home.count) : $0 }
+  }
+
   /// Asks for the microphone. If it is already denied, System Settings opens instead.
   static func requestMicrophone(_ done: @escaping (Bool) -> Void) {
     switch AVCaptureDevice.authorizationStatus(for: .audio) {

@@ -131,11 +131,13 @@ struct HomeBanners: View {
     if !m.accessibility {
       Banner(
         heading: t("Fonem mangler Tilgjengelighet"),
-        text: m.accessAttempted
+        text: !m.otherCopies.isEmpty
+          ? t("Det finnes flere kopier av Fonem på Macen (\(m.otherCopies.joined(separator: ", "))). Bryteren du slo på kan høre til en annen kopi. Slett de andre, trykk Rett opp og slå den på igjen.")
+          : m.accessAttempted
           ? t("Står bryteren på uten at det virker? Da husker macOS en eldre utgave av Fonem. Trykk Rett opp, og slå den på igjen.")
           : t("Den trengs for å høre hurtigtasten og lime inn teksten der du skriver.")
       ) {
-        if m.accessAttempted { Button(t("Rett opp")) { m.fixAccessibility() }.capsuleButton() }
+        Button(t("Rett opp")) { m.fixAccessibility() }.capsuleButton()
         Button(t("Slå på")) { m.requestAccessibility() }.capsuleButton(prominent: true)
       }
     } else if !m.isListening {
