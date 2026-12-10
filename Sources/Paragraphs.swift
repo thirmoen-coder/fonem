@@ -56,7 +56,7 @@ enum ParagraphSplitter {
       var paragraphs: [String] = []
       for (k, from) in start.enumerated() {
         let to = k + 1 < start.count ? start[k + 1] : s.count
-        paragraphs.append(s[from..<to].joined(separator: " "))
+        paragraphs.append(Script.joinSentences(s[from..<to]))
       }
       out.append(paragraphs.joined(separator: "\n\n"))
     }
@@ -81,6 +81,7 @@ enum ParagraphSplitter {
   static let abbreviations: Set<String> = [
     "f.eks.", "bl.a.", "dvs.", "ca.", "kl.", "nr.", "evt.", "inkl.", "ekskl.", "mrd.", "mill.", "tlf.", "pga.", "mht.", "ift.",
     "jf.", "o.l.", "m.m.", "mv.", "m.a.o.", "t.o.m.", "f.o.m.", "st.", "gt.", "vs.", "etc.", "e.g.", "i.e.", "mr.", "mrs.", "ms.",
+    "sr.", "sra.", "dra.", "sig.", "mme.", "bzw.", "z.b.", "d.h.", "usw.", "inkl.", "np.", "ul.", "t.ex.", "o.a.", "bijv.", "esim.",
     "dr.", "prof.", "no.", "approx.", "inc.", "ltd.", "co.",
     "kr.", "maks.", "hr.", "fr.", "kap.", "pkt.", "p.m.", "a.m.", "u.s.", "o.s.v.",
   ]
@@ -88,7 +89,7 @@ enum ParagraphSplitter {
   /// Splits one line into sentences. Abbreviations and initials do not split.
   static func sentences(_ line: String) -> [String] {
     let ns = line as NSString
-    guard let re = try? NSRegularExpression(pattern: #"[.!?…]+["»”)]*\s+(?=["«“(]*[\p{Lu}\d])"#) else { return [line] }
+    guard let re = try? NSRegularExpression(pattern: #"(?:[.!?…।۔؟։።]+|(?<=\p{Greek});)["»”)]*\s+(?=["«“„(¿¡]*[\p{Lu}\p{Lo}\d])|[。！？]+[」』”）]*\s*(?=\S)"#) else { return [line] }
     var out: [String] = []
     var pos = 0
     for m in re.matches(in: line, range: NSRange(location: 0, length: ns.length)) {

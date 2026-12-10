@@ -23,7 +23,9 @@
 "Velg egen …" = "Choose your own…";
 
 /* Generelt: språk og engelske ord */
-"Den valgte modellen er trent på norsk. Velg Whisper Large v3 Turbo under Modell for andre språk." = "The selected model is trained on Norwegian. Choose Whisper Large v3 Turbo under Model for other languages.";
+"Modellen kan bare norsk" = "This model only knows Norwegian";
+"Bytt til {1} for å snakke andre språk. {2}, lastes ned én gang og kjører uten nett." = "Switch to {1} to speak other languages. {2}, downloaded once, runs offline.";
+"Bytt" = "Switch";
 "Språket du snakker når du dikterer." = "The language you speak when you dictate.";
 "Sier du «landing page» eller «checkout» midt i en norsk setning, skrives det på engelsk. En flerspråklig modell hører på det samme opptaket. De norske ordene dine endres aldri." = "If you say “landing page” or “checkout” in the middle of a Norwegian sentence, it’s written in English. A multilingual model listens to the same recording. Your Norwegian words are never changed.";
 "Skriver engelske ord riktig midt i norske setninger. Krever {1}, {2}. Lastes ned én gang og kjører uten nett." = "Writes English words correctly in the middle of Norwegian sentences. Requires {1}, {2}. Downloaded once and runs offline.";

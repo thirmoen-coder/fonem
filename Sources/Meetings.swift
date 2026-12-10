@@ -416,15 +416,17 @@ final class MeetingRecorder: @unchecked Sendable {
     s.lastAudio = []
     s.lastRaw = ""
     let dictionary = Store.dictionary.value
+    var heard: String?
     func transcribe(_ audio: [Float], lead: Int, previous: String) async -> Transcription? {
       try? await SpeechEngine.shared.transcribeAsync(
-        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: dictionary, previous: previous), support: LanguageBlend.support(for: i), lead: lead, canCancel: false)
+        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: dictionary, previous: previous, language: i.language), support: LanguageBlend.support(for: i), lead: lead, canCancel: false)
     }
     var raw: String?
     var finished: String?
     if !lead.isEmpty {
       let seconds = Double(lead.count) / Double(SpeechEngine.rate)
       guard let t = await transcribe(lead + audio, lead: lead.count, previous: Stitcher.withoutTail(lastRaw, seconds: seconds)), t.hasSpeech else { return }
+      heard = t.language
       if let joined = Stitcher.join(lastRaw, Cleanup.withoutInventedEnd(t.text), seconds: seconds) {
         let (first, rest) = Stitcher.divide(joined, after: lastRaw)
         finished = first
@@ -433,10 +435,12 @@ final class MeetingRecorder: @unchecked Sendable {
     }
     if raw == nil {
       guard let t = await transcribe(audio, lead: 0, previous: isLast(s)), t.hasSpeech else { return }
+      heard = t.language
       raw = t.text
     }
     // A meeting note is a record of what was said: only light cleanup, never rewriting.
     var o = CleanupConfig(i, category: .other)
+    o.language = SpeechLanguage.forRules(i.language, heard: heard)
     if o.level == .smart { o.level = .light }
     o.snippets = []
     o.paragraphs = false

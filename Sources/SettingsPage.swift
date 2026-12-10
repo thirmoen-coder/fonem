@@ -101,12 +101,6 @@ struct HotkeyPicker: View {
 struct GeneralTab: View {
   @ObservedObject var m: AppModel
 
-  private var languageHelp: String {
-    if !SpeechLanguage.isNorwegian(m.i.language), m.selectedModel?.info.norwegian == true {
-      return t("Den valgte modellen er trent på norsk. Velg Whisper Large v3 Turbo under Modell for andre språk.")
-    }
-    return t("Språket du snakker når du dikterer.")
-  }
 
   /// The multilingual model that listens alongside the Norwegian one.
   private var support: ModelStatus? { m.models.first { $0.id == LanguageBlend.supportModel } }
@@ -133,8 +127,8 @@ struct GeneralTab: View {
         }
       }
       Separator()
-      Row(heading: t("Språk"), help: languageHelp) {
-        Picker(t("Språk"), selection: m.field(\.language)) {
+      Row(heading: t("Språk"), help: t("Språket du snakker når du dikterer.")) {
+        Picker(t("Språk"), selection: Binding(get: { m.i.language }, set: { m.changeSpokenLanguage($0) })) {
           Text(SpeechLanguage.name(SpeechLanguage.auto)).tag(SpeechLanguage.auto)
           Divider()
           ForEach(SpeechLanguage.atStart, id: \.self) { k in Text(SpeechLanguage.name(k)).tag(k) }
@@ -143,6 +137,24 @@ struct GeneralTab: View {
         }
         .labelsHidden()
         .fixedSize()
+      }
+      if SpeechLanguage.needsOtherModel(m.i.language, m.i.model), let s = support {
+        Separator()
+        Row(heading: t("Modellen kan bare norsk"), help: t("Bytt til \(s.info.name) for å snakke andre språk. \(Formatting.size(s.info.megabyte)), lastes ned én gang og kjører uten nett.")) {
+          if s.installed {
+            Button(t("Bytt")) { m.store { $0.model = s.id } }.capsuleButton(prominent: true)
+          } else if m.downloading == s.id {
+            Text(t("\(Int((m.downloadProgress * 100).rounded())) %"))
+              .font(.system(size: 12.5))
+              .monospacedDigit()
+              .foregroundStyle(.white.opacity(0.7))
+            Button(t("Avbryt")) { m.cancelDownload() }.capsuleButton()
+          } else {
+            Button { m.download(s.id) } label: { Label(t("Last ned"), systemImage: "arrow.down.circle") }
+              .capsuleButton(prominent: true)
+              .disabled(m.downloading != nil)
+          }
+        }
       }
       if SpeechLanguage.isNorwegian(m.i.language), m.selectedModel?.info.norwegian == true, let s = support {
         Separator()

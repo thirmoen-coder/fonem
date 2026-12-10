@@ -81,8 +81,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     d.onOpen = { page in MainWindow.shared.present(page: page) }
     d.onCapture = { h in MainWindow.shared.captured(h) }
     d.onTestLevel = { MainWindow.shared.testLevel($0) }
+    var downloading: String?
     ModelDownloader.shared.onChanged = {
-      let i = Store.settings.value
+      let finished = ModelDownloader.shared.active == nil ? downloading : nil
+      downloading = ModelDownloader.shared.active
+      var i = Store.settings.value
+      // The multilingual model was downloaded for the language being spoken: use it.
+      if finished == LanguageBlend.supportModel, SpeechLanguage.needsOtherModel(i.language, i.model) {
+        let old = i
+        let model = SpeechLanguage.model(for: i.language, after: i.language, current: i.model, isInstalled: ModelCatalog.isInstalled)
+        if model != old.model {
+          i = Store.settings.modify { $0.model = model }
+          AppCore.settingsChanged(from: old, to: i)
+        }
+      }
       // A new model that has just been downloaded is loaded right away if it is the one selected.
       // The same goes for the multilingual model that listens alongside.
       if ModelDownloader.shared.active == nil, let m = ModelCatalog.find(i.model), ModelCatalog.isInstalled(m) {

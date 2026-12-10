@@ -459,14 +459,17 @@ enum Tests {
     do {
       let audio = try SoundFile.read(URL(fileURLWithPath: file))
       print(String(format: "Lyd: %.2f s", Double(audio.count) / Double(SpeechEngine.rate)))
-      let prompt = Prompt.build(dictionary: Store.dictionary.value, previous: "")
+      let args = CommandLine.arguments
+      let hint = args.firstIndex(of: "--stikkord").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+      let prompt = hint ?? Prompt.build(dictionary: Store.dictionary.value, previous: "", language: language)
       for round in 1...2 {
         let t = try SpeechEngine.shared.transcribe(audio, model: model, language: language, prompt: prompt, beams: beams)
         print(String(format: "Runde %d: %.2f s  tale=%@", round, t.elapsedSeconds, t.hasSpeech ? "yes" : "no"))
+        if let heard = t.language { print("HEARD:  \(heard)") }
         print("RAW:    \(t.text)")
         if !raw {
           var o = CleanupConfig()
-          o.language = language
+          o.language = SpeechLanguage.forRules(language, heard: t.language)
           let t0 = Date()
           let cleaned = await Cleanup.cleanUp(t.text, o)
           print(String(format: "RYDDET: %@   (%.2f s)", cleaned, Date().timeIntervalSince(t0)))
@@ -1220,6 +1223,58 @@ enum Tests {
       o.language = "no"
       check("Norwegian dictation is cleaned up as before", await Cleanup.cleanUp("eh jeg jeg kommer um klokka åtte", o), "Jeg kommer klokka åtte.")
     }
+
+    // --- Other languages: their own punctuation, abbreviations and letters ---
+    print("\nOther languages")
+    do {
+      func clean(_ language: String, _ text: String, _ style: WritingStyle = .formal) async -> String {
+        var o = CleanupConfig()
+        o.level = .light
+        o.language = language
+        o.style = style
+        return await Cleanup.cleanUp(text, o)
+      }
+      // Correct text comes out exactly as it went in.
+      let correct = [
+        ("de", "Wir treffen uns um zehn, z.B. im Büro, bzw. online."), ("pl", "Potrzebujemy np. nowych zdjęć, tj. zdjęć produktu."),
+        ("ru", "Нужны фото, напр. для сайта."), ("uk", "Це, напр., нові фото."), ("nl", "Wij gaan o.a. naar Utrecht, bijv. met de trein."),
+        ("sv", "Vi behöver t.ex. nya bilder."), ("cs", "Potřebujeme např. nové fotky."), ("fr", "Il a dit : « Bonjour ! » et il est parti."),
+        ("es", "¿Cómo estás? ¡Muy bien! Vivo aquí."), ("el", "Τι κάνεις; Είμαι καλά. Εσύ;"), ("ka", "გამარჯობა, როგორ ხარ? მე კარგად ვარ."),
+        ("th", "วันนี้ ฉันไป ตลาด กับ แม่ และ น้องสาว"), ("hi", "मैं कल शहर जा रहा हूँ।"), ("ja", "今日はいい天気ですね。明日も晴れるでしょうか？"),
+        ("zh", "你好吗？我很好，谢谢！"), ("ko", "오늘 날씨가 좋네요. 내일 만날까요?"), ("ar", "كيف حالك؟ أنا بخير، شكرا."), ("he", "מה שלומך? אני בסדר, תודה."),
+        ("et", "Em, ma ei tea. Ehk homme."),
+      ]
+      for (language, text) in correct { check("\(language): correct text is left alone", await clean(language, text), text) }
+      check("German: the word after the hesitation starts the sentence", await clean("de", "Hm, ich weiß nicht. Ähm, vielleicht morgen."), "Ich weiß nicht. Vielleicht morgen.")
+      check("Turkish has its own capital İ", await clean("tr", "istanbul güzel bir şehir."), "İstanbul güzel bir şehir.")
+      check("Chinese and Japanese get wide punctuation", await clean("zh", "你好,你能来吗?我在3.5公里外") + " " + (await clean("ja", "はい,元気です.")), "你好，你能来吗？我在3.5公里外。 はい、元気です。")
+      check("a lone Chinese word does not end with a comma", await clean("zh", "好，") + " " + (await clean("ja", "はい、")), "好 はい")
+      check("a message in Chinese does not end with a period", await clean("zh", "我们明天见。", .casual), "我们明天见")
+      check("Hindi gets its own period", await clean("hi", "मैं कल शहर जा रहा हूँ"), "मैं कल शहर जा रहा हूँ।")
+    }
+    check("words are counted in Chinese, Japanese and Thai too", "\(Cleanup.wordCount("我们明天去城里")) \(Cleanup.wordCount("明日は晴れです。")) \(Cleanup.wordCount("พรุ่งนี้ฉันจะไป")) \(Cleanup.wordCount("내일 만날까요?")) \(Cleanup.wordCount("Vi ses – i morgen")) ", "4 4 3 2 4 ")
+    check("Chinese chunks are joined without a space, Korean ones with", Dictation.joinChunks(["我们明天见。", "好的。"]) + "|" + Dictation.joinChunks(["오늘 날씨", "좋네요"]), "我们明天见。好的。|오늘 날씨 좋네요")
+    check("Chinese sentences are told apart and put back as they were", "\(ParagraphSplitter.sentences("你好吗？我很好。谢谢！").count) " + Script.joinSentences(ParagraphSplitter.sentences("你好吗？我很好。谢谢！")), "3 你好吗？我很好。谢谢！")
+    check("sentences in Spanish, Arabic, Hindi and Greek are told apart", "\(["Muy bien. ¿Y tú? Bien.", "كيف حالك؟ أنا بخير.", "मैं ठीक हूँ। आप कैसे हैं?", "Τι κάνεις; Καλά."].map { ParagraphSplitter.sentences($0).count })", "[3, 2, 2, 2]")
+    do {
+      var f = FocusInfo()
+      f.before = "你好。"
+      f.after = ""
+      check("no space in front of Chinese text", Paster.adapt("我很好。", to: f, spaceAfter: true), "我很好。")
+    }
+    check("what speech models make up from noise is known in other languages", "\(["Vielen Dank fürs Zuschauen!", "Untertitel der Amara.org-Community", "Sous-titres réalisés par la communauté d'Amara.org", "¡Gracias por ver el video!", "ご視聴ありがとうございました。", "Продолжение следует...", "谢谢观看", "Субтитры сделал DimaTorzok"].allSatisfy(Cleanup.isHallucination))", "true")
+    check("… but ordinary sentences are not taken for it", "\(["Untertitel hinzufügen, bitte.", "Vielen Dank für die Hilfe.", "Gracias por venir.", "ありがとうございました。", "谢谢"].contains(where: Cleanup.isHallucination))", "false")
+    do {
+      let both: (ModelInfo) -> Bool = { ["nb-large-q5", "turbo-q5"].contains($0.id) }
+      let norwegianOnly: (ModelInfo) -> Bool = { $0.id == "nb-large-q5" }
+      func pick(_ code: String, _ old: String, _ model: String, _ installed: (ModelInfo) -> Bool) -> String { SpeechLanguage.model(for: code, after: old, current: model, isInstalled: installed) }
+      check("from Norwegian to another language: the multilingual model", ["de", "en", "auto"].map { pick($0, "no", "nb-large-q5", both) }.joined(separator: " "), "turbo-q5 turbo-q5 turbo-q5")
+      check("… and back to Norwegian: the Norwegian one", pick("no", "de", "turbo-q5", both), "nb-large-q5")
+      check("Norwegian with the multilingual model is a choice that stands", pick("nn", "no", "turbo-q5", both), "turbo-q5")
+      check("a model that is not downloaded is never chosen, but the settings tell about it", "\(pick("de", "no", "nb-large-q5", norwegianOnly)) \(SpeechLanguage.needsOtherModel("de", "nb-large-q5")) \(SpeechLanguage.needsOtherModel("no", "nb-large-q5")) \(SpeechLanguage.needsOtherModel("de", "turbo-q5"))", "nb-large-q5 true false false")
+    }
+    check("with «kjenn igjen selv» the rules follow the language that was heard", [SpeechLanguage.forRules("auto", heard: "de"), SpeechLanguage.forRules("auto", heard: "no"), SpeechLanguage.forRules("auto", heard: nil), SpeechLanguage.forRules("no", heard: "de")].joined(separator: " "), "de auto auto no")
+    check("Chinese follows the Mac: traditional in Taiwan and Hong Kong, otherwise simplified", "\(SpeechLanguage.traditionalChinese(["en-US", "zh-Hant-TW"])) \(SpeechLanguage.traditionalChinese(["zh-HK"])) \(SpeechLanguage.traditionalChinese(["zh-Hans-CN"])) \(SpeechLanguage.traditionalChinese(["nb-NO"]))", "true true false false")
 
     // --- The app's language: plurals, key names and saved labels ---
     print("\nThe app's language")
@@ -2548,8 +2603,9 @@ enum Tests {
 enum Prompt {
   /// What the speech model sees before the audio: the words it should recognize and
   /// the end of what was just said, so spelling and sentence flow stay consistent.
-  static func build(dictionary: [DictionaryEntry], previous: String) -> String {
+  static func build(dictionary: [DictionaryEntry], previous: String, language: String = "no") -> String {
     var parts: [String] = []
+    if let example = SpeechLanguage.example(language) { parts.append(example) }
     let word = dictionary.map { $0.word.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     if !word.isEmpty {
       // The model reads only the last ~220 tokens. Keep the list short.

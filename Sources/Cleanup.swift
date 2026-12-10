@@ -66,7 +66,8 @@ enum Cleanup {
     if wordLists { t = removeStutters(t) }
     t = removePauseMarks(t)
     if o.voiceCommands { t = applyVoiceCommands(t) }
-    t = tidyUp(t, french: o.language == "fr" || (o.language == SpeechLanguage.auto && SpeechLanguage.guess(t) == "fr"))
+    let language = o.language == SpeechLanguage.auto ? SpeechLanguage.guess(o.sample.isEmpty ? t : o.sample) ?? o.language : o.language
+    t = tidyUp(t, french: language == "fr", language: language, wordLists: wordLists)
     if wordLists, o.level == .smart { t = t.components(separatedBy: "\n").map(spokenList).joined(separator: "\n") }
 
     if o.level == .smart, wordLists, LanguageModel.isAvailable {
@@ -124,7 +125,7 @@ enum Cleanup {
         if o.category == .email { t = ParagraphSplitter.email(t) }
         t = ParagraphSplitter.divide(t, hints: hints)
       }
-      t = applyStyle(t, o.style, dictionary: o.dictionary)
+      t = applyStyle(t, o.style, dictionary: o.dictionary, language: o.language)
     }
     return t
   }
@@ -219,7 +220,7 @@ enum Cleanup {
 
   static func normalize(_ s: String) -> String {
     var t = s.replacingOccurrences(of: "\u{00A0}", with: " ")
-    t = replace(t, #"\[[^\]]{0,40}\]|\((?:musikk|latter|applaus|music|laughter|applause)[^)]{0,20}\)"#, "", caseInsensitive: true)
+    t = replace(t, #"\[[^\]]{0,40}\]|\((?:musikk|latter|applaus|music|laughter|applause|musik|musique|música|musica|muziek|muzyka|музыка|音楽|音乐)[^)]{0,20}\)|♪+"#, "", caseInsensitive: true)
     t = replace(t, #"[ \t]+"#, " ")
     return t.trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -233,10 +234,35 @@ enum Cleanup {
       "takk for at du så på", "takk for at dere så på", "takk for at du ser på", "takk for at du så på videoen", "takk for at dere så på videoen",
       "norsk tekst", "thank you for watching", "thanks for watching", "thank you for watching this video",
     ]
-    if whole.contains(t) { return true }
+    if whole.contains(t) || inventedAbroad.contains(t) { return true }
     let credits = ["undertekster av", "teksting av", "tekstet av", "norsk tekst:", "oversatt av", "subtitles by", "amara.org", "ai-media"]
-    return credits.contains { t.hasPrefix($0) } && wordCount(t) <= 6
+    if credits.contains(where: { t.hasPrefix($0) }), wordCount(t) <= 6 { return true }
+    return creditsAbroad.contains { t.contains($0) } && t.count <= 70
   }
+
+  /// The same in other languages: what Whisper is known to write when it hears only noise.
+  /// Like above, only when nothing else was said, and only what nobody would dictate.
+  private static let inventedAbroad: Set<String> = [
+    "vielen dank fürs zuschauen", "vielen dank für's zuschauen", "danke fürs zuschauen", "vielen dank für ihre aufmerksamkeit bis zum nächsten mal",
+    "merci d'avoir regardé cette vidéo", "merci d’avoir regardé cette vidéo", "merci d'avoir regardé", "sous-titrage société radio-canada",
+    "gracias por ver el video", "gracias por ver el vídeo", "gracias por ver", "suscríbete al canal",
+    "obrigado por assistir", "obrigada por assistir", "grazie per la visione", "grazie per aver guardato il video",
+    "bedankt voor het kijken", "tack för att du tittade", "tack för att ni tittade", "tak fordi du så med", "tak fordi i så med", "kiitos kun katsoit", "kiitos katsomisesta",
+    "dziękuję za oglądanie", "dziękuje za oglądanie", "děkuji za sledování", "děkujeme za sledování", "ďakujem za pozornosť a sledovanie",
+    "köszönöm, hogy megnézted", "köszönöm hogy megnézted", "mulțumesc pentru vizionare", "hvala što pratite kanal",
+    "izlediğiniz için teşekkür ederim", "izlediğiniz için teşekkürler", "altyazı m.k", "terima kasih telah menonton", "cảm ơn các bạn đã theo dõi", "cảm ơn các bạn đã xem video",
+    "продолжение следует", "спасибо за просмотр", "дякую за перегляд", "благодаря за гледането", "ευχαριστώ που παρακολουθήσατε",
+    "اشتركوا في القناة", "شكرا على المشاهدة", "شكرا للمشاهدة", "תודה על הצפייה", "תודה שצפיתם",
+    "ご視聴ありがとうございました", "ご覧いただきありがとうございます", "ご視聴いただきありがとうございました", "チャンネル登録お願いします", "チャンネル登録をお願いいたします",
+    "시청해 주셔서 감사합니다", "시청해주셔서 감사합니다", "구독과 좋아요 부탁드립니다",
+    "谢谢观看", "謝謝觀看", "谢谢大家观看", "请订阅我的频道", "ขอบคุณที่รับชม", "ขอบคุณที่ติดตามรับชม",
+  ]
+  private static let creditsAbroad = [
+    "amara.org", "untertitelung des zdf", "untertitel im auftrag des zdf", "untertitel von stephanie geiges", "sous-titrage st' 501", "sous-titrage st’ 501",
+    "sottotitoli e revisione a cura di", "legenda adriana zanotto", "napisy stworzone przez", "titulky vytvořil", "undertexter från", "svensktextning.nu", "textning stina hedin",
+    "danske tekster af", "dimatorzok", "редактор субтитров", "субтитры подогнал", "υπότιτλοι authorwave", "ترجمة نانسي قنقر", "mbc 뉴스 이덕영", "한글자막 by",
+    "请不吝点赞", "字幕志愿者", "字幕志願者", "中文字幕志愿者", "ghiền mì gõ",
+  ]
 
   /// The text without a subtitle the speech model made up from the noise after the last word.
   static func withoutInventedEnd(_ s: String) -> String {
@@ -246,7 +272,7 @@ enum Cleanup {
     {
       all.removeLast()
     }
-    return all.joined(separator: " ")
+    return Script.joinSentences(all)
   }
 
   // «Uh-huh» is an answer, and «mm» alone is hesitation only where a clause starts («i mm» is millimetres).
@@ -276,7 +302,10 @@ enum Cleanup {
   /// Used when dictating in a language other than Norwegian and English, where «um» and «em» can be ordinary words.
   private static let hesitation = #"(?<![\p{L}\p{N}])(?:h+m+|m{3,}|e+h+m+|u+h+m+|ä+h+m*|ö+h+m*|e+u+h+)(?![\p{L}\p{N}])"#
 
-  static func removeHesitations(_ s: String) -> String { remove(hesitation, from: s) }
+  static func removeHesitations(_ s: String) -> String {
+    // The word after it now starts the sentence: «Ja. Ähm, vielleicht» → «Ja. Vielleicht».
+    remove(hesitation, from: replaceMatches(s, #"(?<=[.!?…]\s)"# + hesitation + #"\s*(?:\.\.\.|…)?\s*,\s*\p{L}"#, caseInsensitive: true) { found, _ in found.suffix(1).uppercased() })
+  }
 
   /// «at at vi» → «at vi». Only words that are never right twice in a row, and never across a comma:
   /// «Jeg vet det, det er greit», «hvis du vil, vil jeg gjerne», «det så så fint ut», «legge til til slutt», «what it is is»
@@ -359,7 +388,9 @@ enum Cleanup {
   }
 
   /// Tidies up after the rules: spaces before punctuation, doubled punctuation, capital letter at the start of sentences.
-  static func tidyUp(_ s: String, french: Bool = false) -> String {
+  /// `wordLists`: the text is Norwegian or English. In other languages the speech model's own capital letters and commas stand,
+  /// since their abbreviations («z.B.», «np.», «напр.») are not known here.
+  static func tidyUp(_ s: String, french: Bool = false, language: String = "no", wordLists: Bool = true) -> String {
     var lines: [String] = []
     for line in s.components(separatedBy: "\n") {
       var t = line
@@ -369,15 +400,16 @@ enum Cleanup {
       t = replace(t, french ? #"\s+([,.](?![\p{L}\p{N}]))"# : #"\s+([,!?;]|[.:](?![\p{L}\p{N})]))"#, "$1")
       t = replace(t, #",(?:\s*,)+"#, ",")
       // «Hva?, sa han» → «Hva? sa han», but «osv.,», «p.m.,» and «1.,» keep their comma.
-      t = replaceMatches(t, #"\S*[.!?]\s*,"#) { found, _ in
+      if wordLists { t = replaceMatches(t, #"\S*[.!?]\s*,"#) { found, _ in
         let word = String(found.dropLast()).trimmingCharacters(in: .whitespaces).lowercased()
         let short = word.hasSuffix(".") && (word.dropLast().contains(".") || word.dropLast().last?.isNumber == true || word == "osv." || ParagraphSplitter.abbreviations.contains(word))
         return short ? found : String(found.dropLast()).trimmingCharacters(in: .whitespaces)
-      }
+      } }
       t = replace(t, #"^[\s,;:]+"#, "")
-      t = replace(t, #"[\s,;]+$"#, "")
-      t = t.trimmingCharacters(in: .whitespaces)
-      lines.append(capitalizeSentences(t))
+      // «;» is the question mark in Greek.
+      t = replace(t, Script.isGreek(t) ? #"[\s,]+$"# : #"[\s,;]+$"#, "")
+      t = replace(Script.fullWidth(t), #"[\s，、；]+$"#, "").trimmingCharacters(in: .whitespaces)
+      lines.append(capitalizeSentences(t, language: language, onlyFirst: !wordLists))
     }
     // At most one empty line in a row, none at the start or end.
     var out: [String] = []
@@ -391,7 +423,8 @@ enum Cleanup {
 
   /// A capital letter after a period, but not inside «fonem.app», and not after «f.eks.», «3.» (3. desember) or «…».
   /// There the capital letter is already right or wrong from the speech model, and a guess would only ruin it.
-  static func capitalizeSentences(_ s: String) -> String {
+  /// `onlyFirst`: only the start of the line, for languages whose abbreviations are not known here.
+  static func capitalizeSentences(_ s: String, language: String = "no", onlyFirst: Bool = false) -> String {
     let chars = Array(s)
     var out = ""
     out.reserveCapacity(s.count)
@@ -400,7 +433,7 @@ enum Cleanup {
     var wordStart = 0
     for (n, c) in chars.enumerated() {
       if c.isWhitespace {
-        if afterMark { newSentence = true }
+        if afterMark, !onlyFirst { newSentence = true }
         afterMark = false
         wordStart = n + 1
       } else if newSentence, c.isLetter {
@@ -409,7 +442,7 @@ enum Cleanup {
         let core = word.drop(while: { !$0.isLetter }).reversed().drop(while: { !($0.isLetter || $0.isNumber) }).reversed()
         let own = core.dropFirst().contains(where: { $0.isUppercase }) && core.contains(where: { $0.isLowercase })
         let address = core.contains("@") || core.indices.dropFirst().dropLast().contains { core[$0] == "." && core[core.index(after: $0)].isLetter && core[core.index(before: $0)].isLetter }
-        out += own || (address && !ParagraphSplitter.abbreviations.contains(String(word).lowercased())) ? String(c) : String(c).uppercased()
+        out += own || (address && !ParagraphSplitter.abbreviations.contains(String(word).lowercased())) ? String(c) : Script.capital(c, language: language)
         newSentence = false
         continue
       } else if c == "!" || c == "?" {
@@ -478,13 +511,13 @@ enum Cleanup {
 
   // MARK: Tone
 
-  static func applyStyle(_ s: String, _ style: WritingStyle, dictionary: [DictionaryEntry] = []) -> String {
+  static func applyStyle(_ s: String, _ style: WritingStyle, dictionary: [DictionaryEntry] = [], language: String = "no") -> String {
     var t = s
     let isMultiline = t.contains("\n")
     switch style {
     case .formal:
       // Add a period when a full sentence lacks ending punctuation.
-      if !isMultiline, wordCount(t) >= 4, let isLast = t.last, isLast.isLetter || isLast.isNumber { t += "." }
+      if !isMultiline, wordCount(t) >= 4, let isLast = t.last, isLast.isLetter || isLast.isNumber { t += Script.endMark(after: isLast, language: language) }
     case .casual:
       t = withoutFinalPeriod(t, isMultiline: isMultiline)
     case .veryCasual:
@@ -496,7 +529,7 @@ enum Cleanup {
 
   /// Messages do not end with a period. Question marks and exclamation marks stay.
   private static func withoutFinalPeriod(_ s: String, isMultiline: Bool) -> String {
-    guard !isMultiline, s.hasSuffix("."), !s.hasSuffix("...") else { return s }
+    guard !isMultiline, let end = s.last, ".。।۔".contains(end), !s.hasSuffix("...") else { return s }
     return String(s.dropLast())
   }
 
@@ -523,7 +556,15 @@ enum Cleanup {
   // MARK: Helpers
 
   static func wordCount(_ s: String) -> Int {
-    s.split(whereSeparator: { $0.isWhitespace }).filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }.count
+    // Chinese, Japanese and Thai have no spaces: about two signs to a word in the first two, four letters in the last.
+    if s.unicodeScalars.contains(where: { $0.value >= 0x0E00 }), s.contains(where: { Script.isCJK($0) || Script.isSoutheastAsian($0) }) {
+      return s.split(whereSeparator: { $0.isWhitespace }).reduce(0) { sum, piece in
+        let cjk = piece.filter { Script.isCJK($0) && $0.isLetter }.count, asian = piece.filter { Script.isSoutheastAsian($0) }.count
+        if cjk + asian == 0 { return sum + (piece.contains(where: { $0.isLetter || $0.isNumber }) ? 1 : 0) }
+        return sum + max(1, (cjk + 1) / 2 + (asian + 3) / 4)
+      }
+    }
+    return s.split(whereSeparator: { $0.isWhitespace }).filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }.count
   }
 
   /// Replaces each match with what `new` returns. It gets the match and the text in front of it (up to 24 characters).

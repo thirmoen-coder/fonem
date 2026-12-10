@@ -73,6 +73,8 @@ struct Transcription {
   var audioSeconds: Double
   var elapsedSeconds: Double
   var word: [EngineWord] = []
+  /// The language the model recognized, when the choice was “auto”.
+  var language: String? = nil
   /// What the main model wrote before the multilingual one had its say (nil when it was not used).
   var norwegianText: String? = nil
   /// What the multilingual model heard in the same audio.
@@ -238,16 +240,16 @@ final class SpeechEngine: @unchecked Sendable {
       if input.count < minimum { input.append(contentsOf: [Float](repeating: 0, count: minimum - input.count)) }
 
       // 3) Run.
-      guard let c = ctx, let primary = try execute(c, input, language: language, prompt: prompt, beams: beams) else { return isBlank() }
+      guard let c = ctx, let primary = try listen(c, input, language: language, prompt: prompt, beams: beams) else { return isBlank() }
       var out = Transcription(
         text: primary.text, hasSpeech: !primary.text.isEmpty, audioSeconds: audioSec,
-        elapsedSeconds: 0, word: primary.word)
+        elapsedSeconds: 0, word: primary.word, language: language == SpeechLanguage.auto ? whisper_lang_str(whisper_full_lang_id(c)).map { String(cString: $0) } : nil)
 
       // 4) Second opinion on English words: a multilingual model listens to the same audio (see LanguageBlend).
       //    It is only asked when the Norwegian text has a word that may need it, so plain Norwegian
       //    dictation runs as fast as before. If it fails, the Norwegian text stays as it is.
       if out.hasSpeech, let support, support != model, LanguageBlend.alwaysQuery || LanguageBlend.mayNeedHelp(primary.word), let s = ensureSupport(support),
-        let supportRun = try? execute(s, input, language: language, prompt: prompt, beams: beams), !cancelFlag.pointee
+        let supportRun = try? listen(s, input, language: language, prompt: prompt, beams: beams), !cancelFlag.pointee
       {
         out.norwegianText = primary.text
         out.supportText = supportRun.text
@@ -264,10 +266,52 @@ final class SpeechEngine: @unchecked Sendable {
 
   // MARK: Internal (called only on the queue)
 
+  /// The model writes at most about 220 tokens at a time. In most languages that is far more than anyone can say in half a minute,
+  /// but Bengali or Burmese can need several tokens for one letter, and then the rest would be lost. Those are heard in short pieces.
+  private static let manyTokens: Set<String> = [
+    "am", "as", "bn", "bo", "gu", "hy", "ka", "km", "kn", "lo", "ml", "mr", "my", "ne", "pa", "sa", "sd", "si", "te",
+  ]
+  private static let tokenLimit = 215
+  /// These reach the limit in a long chunk. Dividing them at once saves a pass that would be thrown away.
+  private static let severalTokens: Set<String> = ["hi", "ta", "th", "ur"]
+
+  /// Listens to the audio, in pieces when it is more than the model can write down in one go. nil = cancelled midway.
+  private func listen(
+    _ c: OpaquePointer, _ input: [Float], language: String, prompt: String, beams: Int
+  ) throws -> (text: String, word: [EngineWord])? {
+    let short = Self.rate * 3
+    func divide(_ from: Int, _ to: Int) -> ([Float], [Float]) {
+      let cut = from + Dictation.quietestPoint(Array(input[from..<to]))
+      return (Array(input[..<cut]), Array(input[cut...]))
+    }
+    func both(_ a: [Float], _ b: [Float]) throws -> (text: String, word: [EngineWord])? {
+      // The model wants at least one second.
+      let b = b.count < Self.rate * 6 / 5 ? b + [Float](repeating: 0, count: Self.rate * 6 / 5 - b.count) : b
+      guard let first = try listen(c, a, language: language, prompt: prompt, beams: beams),
+        let second = try listen(c, b, language: language, prompt: prompt, beams: beams)
+      else { return nil }
+      return (Dictation.joinChunks([first.text, second.text]), first.word + second.word)
+    }
+    if Self.manyTokens.contains(language), input.count > Self.rate * 5 {
+      let (a, b) = divide(Self.rate * 5 / 2, Self.rate * 5)
+      return try both(a, b)
+    }
+    if Self.severalTokens.contains(language), input.count > Self.rate * 15 {
+      let (a, b) = divide(input.count * 2 / 5, input.count * 3 / 5)
+      return try both(a, b)
+    }
+    guard let r = try execute(c, input, language: language, prompt: prompt, beams: beams) else { return nil }
+    if r.tokens >= Self.tokenLimit, input.count > short * 2 {
+      let (a, b) = divide(input.count * 2 / 5, input.count * 3 / 5)
+      return try both(a, b)
+    }
+    return (r.text, r.word)
+  }
+
   /// One pass of the audio through one model. nil = cancelled midway.
   private func execute(
     _ c: OpaquePointer, _ input: [Float], language: String, prompt: String, beams: Int
-  ) throws -> (text: String, word: [EngineWord])? {
+  ) throws -> (text: String, word: [EngineWord], tokens: Int)? {
     var p = whisper_full_default_params(beams > 1 ? WHISPER_SAMPLING_BEAM_SEARCH : WHISPER_SAMPLING_GREEDY)
     p.n_threads = Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount / 2)))
     p.beam_search.beam_size = Int32(max(1, beams))
@@ -318,6 +362,7 @@ final class SpeechEngine: @unchecked Sendable {
     }
     let end = whisper_token_eot(c)
     let n = whisper_full_n_segments(c)
+    let tokens = (0..<n).reduce(0) { $0 + Int(whisper_full_n_tokens(c, $1)) }
     for i in 0..<n {
       guard let text = whisper_full_get_segment_text(c, i) else { continue }
       // A segment the model itself thinks is silence is almost always made up.
@@ -340,7 +385,9 @@ final class SpeechEngine: @unchecked Sendable {
       }
     }
     shutDown()
-    return (chunks.joined().trimmingCharacters(in: .whitespacesAndNewlines), word)
+    // Half a character: the model stopped in the middle of it.
+    let text = chunks.joined().replacingOccurrences(of: "\u{FFFD}", with: "")
+    return (text.trimmingCharacters(in: .whitespacesAndNewlines), word, tokens)
   }
 
   /// Loads the multilingual model alongside the main model. If it is missing, everything works as before.

@@ -131,7 +131,7 @@ enum Paster {
     guard !t.isEmpty else { return t }
     guard let before = f.before else {
       // Don't know what is there. A trailing space makes the next dictation attach correctly.
-      return spaceAfter && !t.hasSuffix("\n") ? t + " " : t
+      return spaceAfter && !t.hasSuffix("\n") && t.last.map(Script.isCJK) != true ? t + " " : t
     }
     let after = f.after ?? ""
     let lastLine = before.components(separatedBy: "\n").last ?? ""
@@ -145,7 +145,7 @@ enum Paster {
       let closed = trimmed.reversed().drop(while: { "\"»”)]'".contains($0) }).first ?? lastChar
       let bullet = trimmed.count == 1 && !lastChar.isLetter && !lastChar.isNumber && !"([{«\"".contains(lastChar) || "❯%$>#•*+".contains(lastChar)
       if !".!?:…".contains(closed), !bullet { t = continued(t) }
-      if let prevChar = lastLine.last, !prevChar.isWhitespace, !"([{«\"'/-–".contains(prevChar) { t = " " + t }
+      if let prevChar = lastLine.last, !prevChar.isWhitespace, !"([{«\"'/-–".contains(prevChar), !Script.isCJK(prevChar), t.first.map(Script.isCJK) != true { t = " " + t }
     }
 
     // If the sentence continues after the cursor, there should be no period in the middle of it.
@@ -154,8 +154,8 @@ enum Paster {
       t = String(t.dropLast())
     }
     // Already punctuation after the cursor: one is enough.
-    if let next = after.first, ".!?,;:".contains(next), t.hasSuffix("."), !t.hasSuffix("...") { t = String(t.dropLast()) }
-    if let next = after.first, !next.isWhitespace, !".,!?;:)]}»".contains(next), !t.hasSuffix(" "), !t.hasSuffix("\n") {
+    if let next = after.first, ".!?,;:。、！？".contains(next), t.hasSuffix(".") || t.hasSuffix("。"), !t.hasSuffix("...") { t = String(t.dropLast()) }
+    if let next = after.first, !next.isWhitespace, !".,!?;:)]}»".contains(next), !t.hasSuffix(" "), !t.hasSuffix("\n"), !Script.isCJK(next), t.last.map(Script.isCJK) != true {
       t += " "
     }
     return t

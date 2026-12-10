@@ -69,7 +69,7 @@ enum Stitcher {
       sum += Cleanup.wordCount(s[n])
       n += 1
     }
-    return (s[..<n].joined(separator: " "), s[n...].joined(separator: " "))
+    return (Script.joinSentences(s[..<n]), Script.joinSentences(s[n...]))
   }
 
   /// Joins two texts where the last `seconds` of the first were heard again at the start of the second.
@@ -164,6 +164,6 @@ enum Stitcher {
     }
     while n > 0, Cleanup.exists(s[n], startsSomethingJoined) || Cleanup.exists(s[n - 1], endsWithCommand) { n -= 1 }
     guard n > 0 else { return ("", text) }
-    return (s[..<n].joined(separator: " "), s[n...].joined(separator: " "))
+    return (Script.joinSentences(s[..<n]), Script.joinSentences(s[n...]))
   }
 }

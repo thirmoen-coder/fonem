@@ -635,6 +635,14 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// Selects the spoken language in the settings. The model follows when the one in use does not know the language.
+  func changeSpokenLanguage(_ code: String) {
+    store {
+      $0.model = SpeechLanguage.model(for: code, after: $0.language, current: $0.model, isInstalled: ModelCatalog.isInstalled)
+      $0.language = code
+    }
+  }
+
   // MARK: App language
 
   /// The language the app should use after the next launch: “nb” or “en”.

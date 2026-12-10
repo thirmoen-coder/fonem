@@ -80,6 +80,22 @@ enum SpeechLanguage {
   /// The model that suits the language: the National Library's for Norwegian, the multilingual one for everything else.
   static func recommendedModel(_ code: String) -> String { isNorwegian(code) ? "nb-large-q5" : "turbo-q5" }
 
+  /// The model to use when another language is chosen. A Norwegian model cannot do other languages well, so it gives way
+  /// to the multilingual one, and comes back with Norwegian. Only models that are downloaded are chosen.
+  static func model(for code: String, after old: String, current: String, isInstalled: (ModelInfo) -> Bool) -> String {
+    guard let selected = ModelCatalog.find(current) else { return current }
+    if isNorwegian(code) {
+      if selected.norwegian || isNorwegian(old) { return current }
+      let best = ModelCatalog.all.filter { $0.norwegian && isInstalled($0) }
+      return (best.first { $0.id == recommendedModel(code) } ?? best.first)?.id ?? current
+    }
+    guard selected.norwegian, let m = ModelCatalog.find(recommendedModel(code)), isInstalled(m) else { return current }
+    return m.id
+  }
+
+  /// True when the language needs another model than the one in use: a Norwegian model, and speech in another language.
+  static func needsOtherModel(_ code: String, _ model: String) -> Bool { !isNorwegian(code) && ModelCatalog.find(model)?.norwegian == true }
+
   /// The languages at the top of the list: the Mac's language, English, and Norwegian when the app or the Mac is Norwegian.
   static var atStart: [String] {
     var out: [String] = []
@@ -103,6 +119,28 @@ enum SpeechLanguage {
       .sorted { name($0).compare(name($1), options: [.caseInsensitive, .diacriticInsensitive], locale: Localization.locale) == .orderedAscending }
   }
 
+  // MARK: An example for the speech model
+
+  /// A short example the speech model sees first, in the languages where it otherwise leaves out the punctuation.
+  /// The model copies the style, so in Chinese it also decides between simplified and traditional characters.
+  static func example(_ code: String, systemLanguages: [String] = Locale.preferredLanguages) -> String? {
+    switch code {
+    case "zh": return traditionalChinese(systemLanguages) ? "你好，今天怎麼樣？我很好，謝謝。" : "你好，今天怎么样？我很好，谢谢。"
+    case "yue": return "你好，你今日點呀？我幾好，唔該。"
+    case "ja": return "こんにちは、お元気ですか？はい、元気です。"
+    case "ar": return "مرحبا، كيف حالك اليوم؟ أنا بخير، شكرا."
+    case "hi": return "नमस्ते, आप कैसे हैं? मैं ठीक हूँ। धन्यवाद।"
+    case "vi": return "Xin chào, bạn khỏe không? Tôi khỏe. Cảm ơn."
+    default: return nil
+    }
+  }
+
+  /// Taiwan, Hong Kong and Macau write traditional characters.
+  static func traditionalChinese(_ systemLanguages: [String]) -> Bool {
+    guard let first = systemLanguages.first(where: { $0.hasPrefix("zh") || $0.hasPrefix("yue") }) else { return false }
+    return Locale.Language(identifier: first).maximalIdentifier.contains("Hant")
+  }
+
   // MARK: Which rules apply?
 
   /// The language macOS thinks the text is written in (“nb”, “en”, “de” …), or nil when the text is too short to tell.
@@ -112,6 +150,13 @@ enum SpeechLanguage {
     g.processString(text)
     guard let (language, confidence) = g.languageHypotheses(withMaximum: 1).first, confidence >= 0.6 else { return nil }
     return language.rawValue
+  }
+
+  /// The language the cleanup rules should follow: the chosen one, or with “auto” the one the speech model recognized.
+  /// Norwegian, Danish and English are still told apart by the text, since the model often mixes up the first two.
+  static func forRules(_ chosen: String, heard: String?) -> String {
+    guard chosen == auto, let heard, codes.contains(heard), !["no", "nn", "da", "en"].contains(heard) else { return chosen }
+    return heard
   }
 
   /// Do the Norwegian and English word lists (filler words, repeated small words) apply to this text?

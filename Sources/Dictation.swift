@@ -411,7 +411,7 @@ final class Dictation {
     let support = LanguageBlend.support(for: i)
     func transcribe(_ audio: [Float], lead: Int, previous: String) async throws -> Transcription {
       try await SpeechEngine.shared.transcribeAsync(
-        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: o.dictionary, previous: previous), support: support, lead: lead, canCancel: !o.isRetry)
+        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: o.dictionary, previous: previous, language: i.language), support: support, lead: lead, canCancel: !o.isRetry)
     }
     do {
       let pending = o.pending
@@ -422,6 +422,7 @@ final class Dictation {
       if !lead.isEmpty {
         let t = try await transcribe(lead + audio, lead: lead.count, previous: Stitcher.withoutTail(o.rawSoFar, seconds: seconds))
         if o.isCancelled || !t.hasSpeech { o.previousAudio = []; return }
+        o.heard(t.language)
         joined = Stitcher.join(pending, Cleanup.withoutInventedEnd(t.text), seconds: seconds)
         if joined == nil {
           log("Chunk not joined: transcribed on its own")
@@ -432,6 +433,7 @@ final class Dictation {
       if joined == nil {
         let t = try await transcribe(audio, lead: 0, previous: o.rawSoFar)
         if o.isCancelled || !t.hasSpeech { o.previousAudio = []; return }
+        o.heard(t.language)
         // Noise after the last word is often heard as a subtitle («Takk for at du så på»).
         if !pending.isEmpty, Cleanup.isHallucination(Cleanup.normalize(t.text)) { return }
         joined = Self.joinChunks([pending, t.text])
@@ -565,6 +567,7 @@ final class Dictation {
     }
 
     var config = CleanupConfig(i, category: focus.category)
+    config.language = o.language
     if focus.isAI {
       // AI chats and terminals: write what was said, without polishing the tone.
       config.style = .formal
@@ -621,7 +624,7 @@ final class Dictation {
       let end = out.trimmingCharacters(in: .whitespaces).last ?? "."
       if !".!?…:\n".contains(end) { b = Paster.continued(b) }
       // Chinese, Japanese and Thai have no spaces.
-      let noSpace = end.unicodeScalars.first.map { $0.value >= 0x2E80 || (0x0E00...0x0EFF).contains($0.value) } ?? false
+      let noSpace = Script.isCJK(end) || Script.isSoutheastAsian(end) || b.first.map(Script.isCJK) ?? false
       out += (out.hasSuffix("\n") || b.hasPrefix("\n") || noSpace) ? b : " " + b
     }
     return out.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -932,6 +935,7 @@ final class Dictation {
         return
       }
       var config = CleanupConfig(i, category: category)
+      config.language = o.language
       if old?.category == "ki" { config.style = .formal }
       let combined = Self.joinChunks(chunks)
       let text = Cleanup.finish(combined, config, hints: await Cleanup.paragraphHints(combined, config))
@@ -1051,6 +1055,7 @@ final class Session: @unchecked Sendable {
   private var _failure: Error?
   private var _category: AppCategory = .other
   private var _ai = false
+  private var _heard: String?
 
   init(settings: Settings) {
     self.settings = settings
@@ -1066,6 +1071,11 @@ final class Session: @unchecked Sendable {
   func setError(_ e: Error) { lock.lock(); _failure = e; lock.unlock() }
   func setFocus(_ f: FocusInfo) { setCategory(f.category, ai: f.isAI) }
   func setCategory(_ k: AppCategory, ai: Bool) { lock.lock(); _category = k; _ai = ai; lock.unlock() }
+
+  /// The language the speech model recognized, when it was asked to find out for itself.
+  func heard(_ language: String?) { lock.lock(); _heard = language ?? _heard; lock.unlock() }
+  /// The language the cleanup rules should follow.
+  var language: String { lock.lock(); defer { lock.unlock() }; return SpeechLanguage.forRules(settings.language, heard: _heard) }
 
   func append(raw: String, cleaned: String) {
     lock.lock()
@@ -1099,6 +1109,7 @@ final class Session: @unchecked Sendable {
     lock.unlock()
     var o = CleanupConfig(settings, category: k)
     o.dictionary = dictionary
+    o.language = language
     o.sample = String(far.suffix(1200))
     // AI chats and terminals get the text as it was said, only lightly cleaned up.
     if ai, o.level == .smart { o.level = .light }

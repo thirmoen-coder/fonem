@@ -177,7 +177,7 @@ final class Notepad: NSObject, NSTextViewDelegate {
   }
 
   static func wordCount(_ t: String) -> Int {
-    t.split(whereSeparator: { $0.isWhitespace }).count
+    Cleanup.wordCount(t)
   }
 
   func textDidChange(_ notification: Notification) { changed() }

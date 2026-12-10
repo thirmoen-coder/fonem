@@ -192,7 +192,13 @@ final class MenuBar: NSObject, NSMenuDelegate {
   @objc private func chooseLanguage(_ p: NSMenuItem) {
     guard let code = p.representedObject as? String else { return }
     let old = Store.settings.value
-    let new = Store.settings.modify { $0.language = code }
+    let model = SpeechLanguage.model(for: code, after: old.language, current: old.model, isInstalled: ModelCatalog.isInstalled)
+    let new = Store.settings.modify {
+      $0.language = code
+      $0.model = model
+    }
     AppCore.settingsChanged(from: old, to: new)
+    // The multilingual model is not downloaded: show where it is done.
+    if SpeechLanguage.needsOtherModel(code, model) { MainWindow.shared.present(page: "innstillinger") }
   }
 }
