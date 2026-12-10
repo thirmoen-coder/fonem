@@ -70,6 +70,8 @@ struct EngineWord: Equatable {
 struct Transcription {
   var text: String
   var hasSpeech: Bool
+  /// Nobody said anything. (When somebody did, but the model wrote nothing, `hasSpeech` is false and this is too.)
+  var isSilent = false
   var audioSeconds: Double
   var elapsedSeconds: Double
   var word: [EngineWord] = []
@@ -133,10 +135,10 @@ final class SpeechEngine: @unchecked Sendable {
   private func setStatus(_ id: String?) { statusLock.lock(); loadedNow = id; statusLock.unlock() }
 
   /// Like `transcribe`, but without blocking the calling thread.
-  func transcribeAsync(_ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil, lead: Int = 0, canCancel: Bool = true) async throws -> Transcription {
+  func transcribeAsync(_ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil, lead: Int = 0, canCancel: Bool = true, complete: Bool = false) async throws -> Transcription {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
-        do { continuation.resume(returning: try self.transcribe(audio, model: model, language: language, prompt: prompt, beams: beams, support: support, lead: lead, canCancel: canCancel)) }
+        do { continuation.resume(returning: try self.transcribe(audio, model: model, language: language, prompt: prompt, beams: beams, support: support, lead: lead, canCancel: canCancel, complete: complete)) }
         catch { continuation.resume(throwing: error) }
       }
     }
@@ -210,8 +212,9 @@ final class SpeechEngine: @unchecked Sendable {
   /// Transcribes audio (16 kHz mono). Blocks until it is done.
   /// With `support`, a multilingual model listens to the same audio, and English words
   /// the Norwegian model got wrong are taken from it (see LanguageBlend).
+  /// With `complete`, words the model skipped are found and put back in (see Omissions).
   func transcribe(
-    _ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil, lead: Int = 0, canCancel: Bool = true
+    _ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil, lead: Int = 0, canCancel: Bool = true, complete: Bool = false
   ) throws -> Transcription {
     try ko.sync {
       let start = Date()
@@ -223,16 +226,16 @@ final class SpeechEngine: @unchecked Sendable {
       statusLock.unlock()
       defer { statusLock.lock(); mayCancel = false; statusLock.unlock() }
       let audioSec = Double(audio.count) / Double(Self.rate)
-      func isBlank() -> Transcription {
-        Transcription(text: "", hasSpeech: false, audioSeconds: audioSec, elapsedSeconds: Date().timeIntervalSince(start))
+      func isBlank(silent: Bool = false) -> Transcription {
+        Transcription(text: "", hasSpeech: false, isSilent: silent, audioSeconds: audioSec, elapsedSeconds: Date().timeIntervalSince(start))
       }
 
       // The first `lead` samples have been transcribed before. If nothing was said after them, there is nothing new.
-      if lead > 0, lead < audio.count, speechOnly(Array(audio[lead...])) == nil { return isBlank() }
+      if lead > 0, lead < audio.count, speechOnly(Array(audio[lead...])) == nil { return isBlank(silent: true) }
 
       // 1) Find the speech. Without speech the model must not be allowed to guess (it makes
       //    up «Takk for at du så på» (Thanks for watching) from silence).
-      guard let speech = speechOnly(audio) else { return isBlank() }
+      guard let speech = speechOnly(audio) else { return isBlank(silent: true) }
 
       // 2) The model wants at least one second.
       var input = speech
@@ -240,21 +243,39 @@ final class SpeechEngine: @unchecked Sendable {
       if input.count < minimum { input.append(contentsOf: [Float](repeating: 0, count: minimum - input.count)) }
 
       // 3) Run.
-      guard let c = ctx, let primary = try listen(c, input, language: language, prompt: prompt, beams: beams) else { return isBlank() }
-      var out = Transcription(
-        text: primary.text, hasSpeech: !primary.text.isEmpty, audioSeconds: audioSec,
-        elapsedSeconds: 0, word: primary.word, language: language == SpeechLanguage.auto ? whisper_lang_str(whisper_full_lang_id(c)).map { String(cString: $0) } : nil)
+      guard let c = ctx, var primary = try listen(c, input, language: language, prompt: prompt, beams: beams) else { return isBlank() }
+      let recognized = language == SpeechLanguage.auto ? whisper_lang_str(whisper_full_lang_id(c)).map { String(cString: $0) } : nil
 
-      // 4) Second opinion on English words: a multilingual model listens to the same audio (see LanguageBlend).
-      //    It is only asked when the Norwegian text has a word that may need it, so plain Norwegian
-      //    dictation runs as fast as before. If it fails, the Norwegian text stays as it is.
-      if out.hasSpeech, let support, support != model, LanguageBlend.alwaysQuery || LanguageBlend.mayNeedHelp(primary.word), let s = ensureSupport(support),
-        let supportRun = try? listen(s, input, language: language, prompt: prompt, beams: beams), !cancelFlag.pointee
-      {
+      // 4) Second opinion: a multilingual model listens to the same audio. It knows the English words (see LanguageBlend),
+      //    and it hears what the Norwegian model skips (see Omissions). If it fails, the Norwegian text stays as it is.
+      let second = support != model ? support : nil
+      var witness: (text: String, word: [EngineWord])?
+      func ask() -> (text: String, word: [EngineWord])? {
+        if witness == nil, let second, let s = ensureSupport(second) { witness = try? listen(s, input, language: language, prompt: prompt, beams: beams) }
+        return cancelFlag.pointee ? nil : witness
+      }
+      // A short dictation is hardly ever missing anything, and should not have to wait for the answer.
+      let seconds = Double(speech.count) / Double(Self.rate)
+      let mayLack = seconds > 8 || Double(primary.word.count) < seconds * 1.2
+      if complete, mayLack, let w = ask(), let all = Omissions.fill(primary.word, w.word) {
+        log("Put in \(all.count - primary.word.count) words the main model skipped")
+        primary = (all.map(\.text).joined(separator: " "), all)
+      }
+      // The model wrote (almost) nothing, and there is no one else to ask: let it hear the audio in pieces.
+      if complete, primary.word.count < 3, speech.count > Self.rate * 4, !cancelFlag.pointee {
+        let (a, b) = divide(input, speech.count * 2 / 5, speech.count * 3 / 5)
+        if let x = try? listen(c, a, language: language, prompt: prompt, beams: beams), let y = try? listen(c, b, language: language, prompt: "", beams: beams),
+          Omissions.isTrustworthy(x.word + y.word)
+        {
+          primary = (Dictation.joinChunks([x.text, y.text]), x.word + y.word)
+        }
+      }
+      var out = Transcription(text: primary.text, hasSpeech: !primary.text.isEmpty, audioSeconds: audioSec, elapsedSeconds: 0, word: primary.word, language: recognized)
+      if out.hasSpeech, second != nil, LanguageBlend.alwaysQuery || LanguageBlend.mayNeedHelp(primary.word), let w = ask() {
         out.norwegianText = primary.text
-        out.supportText = supportRun.text
-        out.supportWords = supportRun.word
-        let isInterleaved = LanguageBlend.merge(norwegian: primary.word, support: supportRun.word)
+        out.supportText = w.text
+        out.supportWords = w.word
+        let isInterleaved = LanguageBlend.merge(norwegian: primary.word, support: w.word)
         if isInterleaved.swapped > 0 { out.text = isInterleaved.text }
       }
       if cancelFlag.pointee { return isBlank() }
@@ -275,15 +296,18 @@ final class SpeechEngine: @unchecked Sendable {
   /// These reach the limit in a long chunk. Dividing them at once saves a pass that would be thrown away.
   private static let severalTokens: Set<String> = ["hi", "ta", "th", "ur"]
 
+  /// Divides the audio where it is quietest between two points.
+  private func divide(_ audio: [Float], _ from: Int, _ to: Int) -> ([Float], [Float]) {
+    let cut = from + Dictation.quietestPoint(Array(audio[from..<to]))
+    return (Array(audio[..<cut]), Array(audio[cut...]))
+  }
+
   /// Listens to the audio, in pieces when it is more than the model can write down in one go. nil = cancelled midway.
   private func listen(
     _ c: OpaquePointer, _ input: [Float], language: String, prompt: String, beams: Int
   ) throws -> (text: String, word: [EngineWord])? {
     let short = Self.rate * 3
-    func divide(_ from: Int, _ to: Int) -> ([Float], [Float]) {
-      let cut = from + Dictation.quietestPoint(Array(input[from..<to]))
-      return (Array(input[..<cut]), Array(input[cut...]))
-    }
+    func divide(_ from: Int, _ to: Int) -> ([Float], [Float]) { self.divide(input, from, to) }
     func both(_ a: [Float], _ b: [Float]) throws -> (text: String, word: [EngineWord])? {
       // The model wants at least one second.
       let b = b.count < Self.rate * 6 / 5 ? b + [Float](repeating: 0, count: Self.rate * 6 / 5 - b.count) : b
@@ -307,6 +331,13 @@ final class SpeechEngine: @unchecked Sendable {
     }
     return (r.text, r.word)
   }
+
+  /// For tests: what one pass did. Only numbers: where each piece of text was heard, and whether it was thrown away.
+  struct Pass {
+    var seconds: Double
+    var parts: [(from: Double, to: Double, noSpeech: Float, kept: Bool, words: Int)]
+  }
+  var onPass: ((Pass) -> Void)?
 
   /// One pass of the audio through one model. nil = cancelled midway.
   private func execute(
@@ -363,6 +394,13 @@ final class SpeechEngine: @unchecked Sendable {
     let end = whisper_token_eot(c)
     let n = whisper_full_n_segments(c)
     let tokens = (0..<n).reduce(0) { $0 + Int(whisper_full_n_tokens(c, $1)) }
+    if let onPass {
+      onPass(Pass(seconds: Double(input.count) / Double(Self.rate), parts: (0..<n).map { i in
+        let noSpeech = whisper_full_get_segment_no_speech_prob(c, i)
+        return (Double(whisper_full_get_segment_t0(c, i)) / 100, Double(whisper_full_get_segment_t1(c, i)) / 100, noSpeech, !(noSpeech > 0.85 && n > 1),
+          whisper_full_get_segment_text(c, i).map { Cleanup.wordCount(String(cString: $0)) } ?? 0)
+      }))
+    }
     for i in 0..<n {
       guard let text = whisper_full_get_segment_text(c, i) else { continue }
       // A segment the model itself thinks is silence is almost always made up.

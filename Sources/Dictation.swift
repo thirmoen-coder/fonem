@@ -62,6 +62,8 @@ final class Dictation {
   }
 
   private var session: Session?
+  /// Dictations that have been spoken, but are still being written while the next one is recorded. The oldest first.
+  private var finishing: [Session] = []
   private let audioQueue = DispatchQueue(label: "app.fonem.lyd", qos: .userInitiated)
   private var ticker: Timer?
   private var tapWait: DispatchWorkItem?
@@ -159,7 +161,12 @@ final class Dictation {
         guard let session else { return }
         if Date().timeIntervalSince(session.handsFreeSince ?? session.started) < 0.5 { cancel(silent: true) } else { halt() }
       case .processing:
-        break
+        // You have more to say before the last text is written. Every word counts from the moment the key is pressed.
+        // (The second press of a double press that ended a hands-free dictation is not a new one.)
+        if let o = session, o.handsFree, Date().timeIntervalSince(o.processingStart ?? .distantPast) < 0.5 { break }
+        guard setAside() else { break }
+        start(handsFree: false, command: command && i.commandMode)
+        resumeIfNotStarted()
       }
 
     case .up:
@@ -228,8 +235,46 @@ final class Dictation {
     switch phase {
     case .idle: start(handsFree: true, command: false)
     case .handsFree, .recording: halt()
-    case .processing: break
+    case .processing:
+      guard setAside() else { break }
+      start(handsFree: true, command: false)
+      resumeIfNotStarted()
     }
+  }
+
+  /// What the pill shows. The microphone needs a moment to wake up, and the pill says it is recording only when it really is:
+  /// what you say before that is lost.
+  var visiblePhase: Phase {
+    guard phase == .recording || phase == .handsFree, session?.microphoneReady == nil else { return phase }
+    return finishing.isEmpty ? .idle : .processing
+  }
+
+  /// Lets the dictation that is being written finish in the background, so a new one can start.
+  /// Not possible while a command or a polish is at work: they change the selected text.
+  private func setAside() -> Bool {
+    guard phase == .processing, let o = session, !commandMode else { return false }
+    slowNotice?.cancel()
+    slowNotice = nil
+    finishing.append(o)
+    session = nil
+    phase = .idle
+    return true
+  }
+
+  /// The new dictation could not start (no microphone, for example): back to the one that is being written.
+  private func resumeIfNotStarted() {
+    if session == nil { returnToIdle() }
+  }
+
+  /// Is somebody still waiting for this text?
+  private func isWanted(_ o: Session) -> Bool {
+    !o.isCancelled && (session === o || finishing.contains { $0 === o })
+  }
+
+  /// This dictation is over. If another one is already being recorded, it is left alone.
+  private func done(_ o: Session) {
+    finishing.removeAll { $0 === o }
+    if session === o { returnToIdle() }
   }
 
   func cancelFromPill() {
@@ -263,6 +308,7 @@ final class Dictation {
     let new = Session(settings: i)
     new.handsFree = handsFree
     new.command = command
+    new.after = finishing.last
     if handsFree { new.handsFreeSince = Date() }
     session = new
     commandMode = command
@@ -285,7 +331,7 @@ final class Dictation {
       } catch {
         DispatchQueue.main.async {
           guard self.session === new else { return }
-          self.returnToIdle()
+          self.done(new)
           SoundEffects.shared.play(.failure)
           self.showCard(Card(kind: .failure, heading: t("Fikk ikke startet mikrofonen"), text: error.localizedDescription, button: t("Innstillinger"), handling: "apne-innstillinger", seconds: 7))
         }
@@ -301,6 +347,7 @@ final class Dictation {
     // (If the dictation was cancelled in the meantime, whoever cancelled it has already queued the stop.)
     guard session === o, phase == .recording || phase == .handsFree else { return }
     o.microphoneReady = Date()
+    onChanged?()
     // The start sound only plays once recording has actually begun, and not for quick shortcuts like fn + arrow.
     let wait = max(0, 0.16 - Date().timeIntervalSince(o.started))
     DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
@@ -411,7 +458,7 @@ final class Dictation {
     let support = LanguageBlend.support(for: i)
     func transcribe(_ audio: [Float], lead: Int, previous: String) async throws -> Transcription {
       try await SpeechEngine.shared.transcribeAsync(
-        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: o.dictionary, previous: previous, language: i.language), support: support, lead: lead, canCancel: !o.isRetry)
+        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: o.dictionary, previous: previous, language: i.language), support: support, lead: lead, canCancel: !o.isRetry, complete: true)
     }
     do {
       let pending = o.pending
@@ -421,9 +468,9 @@ final class Dictation {
       var joined: String?
       if !lead.isEmpty {
         let t = try await transcribe(lead + audio, lead: lead.count, previous: Stitcher.withoutTail(o.rawSoFar, seconds: seconds))
-        if o.isCancelled || !t.hasSpeech { o.previousAudio = []; return }
+        if o.isCancelled || t.isSilent { o.previousAudio = []; return }
         o.heard(t.language)
-        joined = Stitcher.join(pending, Cleanup.withoutInventedEnd(t.text), seconds: seconds)
+        joined = !t.hasSpeech ? nil : Stitcher.join(pending, Cleanup.withoutInventedEnd(t.text), seconds: seconds)
         if joined == nil {
           log("Chunk not joined: transcribed on its own")
           // The texts themselves only in a test run, never in the log.
@@ -490,12 +537,12 @@ final class Dictation {
   }
 
   private func recordingFinished(_ o: Session, _ audio: [Float]) {
-    guard session === o, !o.isCancelled else { return }
+    guard isWanted(o) else { return }
     o.audio = audio
     let secs = Double(audio.count) / Double(Self.rate)
     // Under half a second is not a dictation.
     if secs < 0.5 {
-      returnToIdle()
+      done(o)
       // But if you held the key for longer, the microphone has let you down, and you should know.
       if let began = o.microphoneReady, let end = o.processingStart, end.timeIntervalSince(began) > 1.2 { showHeardNothing() }
       return
@@ -511,7 +558,9 @@ final class Dictation {
     DispatchQueue.main.asyncAfter(deadline: .now() + 9, execute: slowWork)
 
     let chain = o.chain
-    Task.detached(priority: .userInitiated) {
+    let before = o.after?.writing
+    o.after = nil
+    o.writing = Task.detached(priority: .userInitiated) {
       await chain?.value
       await Self.finishChunks(o)
       // Long dictations: ask the language model where a new topic starts (it only answers with numbers).
@@ -521,6 +570,12 @@ final class Dictation {
         var config = CleanupConfig(o.settings, category: atStart.category)
         if AppCategories.isSingleLine(atStart.bundleID) { config.paragraphs = false }
         hints = await Cleanup.paragraphHints(Self.joinChunks(o.result.0), config)
+      }
+      // What was said first is pasted first.
+      if let before {
+        await before.value
+        // The app must have fetched the first text before the next one is put on the clipboard.
+        try? await Task.sleep(for: .milliseconds(350))
       }
       // Where the text should go is read at the very end: you may have switched fields while you were speaking.
       let focus = Paster.focus()
@@ -536,21 +591,23 @@ final class Dictation {
   }
 
   private func finish(_ o: Session, _ focus: FocusInfo, _ hints: [String: Set<Int>] = [:]) {
-    guard session === o, !o.isCancelled else { return }
-    slowNotice?.cancel()
-    slowNotice = nil
+    guard isWanted(o) else { return }
+    if session === o {
+      slowNotice?.cancel()
+      slowNotice = nil
+    }
     let i = o.settings
     let (chunks, raw, failure) = o.result
 
     if chunks.isEmpty, let failure {
-      returnToIdle()
+      done(o)
       SoundEffects.shared.play(.failure)
       showCard(Card(kind: .failure, heading: t("Fikk ikke gjort om talen til tekst"), text: failure.localizedDescription, seconds: 6))
       return
     }
     var text = Self.joinChunks(chunks)
     if text.isEmpty {
-      returnToIdle()
+      done(o)
       if o.highestLevel < 0.06 {
         showHeardNothing()
       }
@@ -580,7 +637,7 @@ final class Dictation {
     if AppCategories.isSingleLine(focus.bundleID) { config.paragraphs = false }
     text = Cleanup.finish(text, config, hints: hints)
     guard !text.isEmpty else {
-      returnToIdle()
+      done(o)
       return
     }
     lastText = text
@@ -601,7 +658,7 @@ final class Dictation {
       if pasted, !enter { WordLearning.follow(pasted: out, focus: focus) }
     }
     save(o, text: text, raw: raw.joined(separator: " "), focus: focus)
-    returnToIdle()
+    done(o)
     if failure != nil {
       showCard(Card(kind: .failure, heading: t("En del av teksten mangler"), text: t("Noe gikk galt underveis. Sjekk teksten før du sender den."), seconds: 7))
     }
@@ -801,7 +858,8 @@ final class Dictation {
     guard let o = session else { return }
     let previousPhase = phase
     o.markCancelled()
-    SpeechEngine.shared.cancel()
+    // The speech model may be at work on the dictation before this one, and that one is to be finished.
+    if finishing.isEmpty { SpeechEngine.shared.cancel() }
     tapWait?.cancel()
     tapWait = nil
     slowNotice?.cancel()
@@ -818,7 +876,7 @@ final class Dictation {
       let audio = previousPhase == .processing && !finishedAudio.isEmpty ? finishedAudio : self.recorder.halt()
       guard !silent, audio.count > Self.rate * 8 / 10 else { return }
       DispatchQueue.main.async {
-        guard self.phase == .idle else { return }
+        guard self.phase == .idle || self.phase == .processing else { return }
         self.cancelled = (audio, handsFree)
         self.showCard(Card(heading: t("Diktering avbrutt"), button: t("Angre"), handling: "angre", seconds: 4))
       }
@@ -827,7 +885,9 @@ final class Dictation {
 
   /// The button in the «Diktering avbrutt» (Dictation cancelled) card: process the recording anyway.
   private func undoCancel() {
-    guard phase == .idle, let a = cancelled else { return }
+    guard let a = cancelled else { return }
+    _ = setAside()
+    guard phase == .idle else { return }
     cancelled = nil
     processRecording(a.audio)
   }
@@ -836,6 +896,7 @@ final class Dictation {
   private func processRecording(_ audio: [Float]) {
     let i = Store.settings.value
     let new = Session(settings: i)
+    new.after = finishing.last
     session = new
     phase = .processing
     new.processingStart = Date()
@@ -865,10 +926,11 @@ final class Dictation {
   private func returnToIdle() {
     ticker?.invalidate()
     ticker = nil
-    session = nil
-    phase = .idle
+    // The dictation before this one may still be being written.
+    session = finishing.popLast()
+    phase = session == nil ? .idle : .processing
     commandMode = false
-    hotkey.setSessionActive(false)
+    hotkey.setSessionActive(session != nil)
     onChanged?()
   }
 
@@ -1051,6 +1113,10 @@ final class Session: @unchecked Sendable {
   var processingStart: Date?
   var audio: [Float] = []
   var chain: Task<Void, Never>?
+  /// The last part: until the text has been pasted.
+  var writing: Task<Void, Never>?
+  /// The dictation that was still being written when this one began. Its text comes first.
+  var after: Session?
 
   private let lock = NSLock()
   private var _command = false

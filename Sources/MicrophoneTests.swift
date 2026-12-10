@@ -394,6 +394,26 @@ enum MicrophoneTests {
     }
   }
 
+  /// How long from the key press until the microphone in use hears something. Only times are printed, and nothing is kept.
+  static func startup() {
+    for n in 1...8 {
+      let r = Recorder()
+      let t0 = Date()
+      do { try r.start(deviceUID: Store.settings.value.microphone) } catch { print("  \(error.localizedDescription)") }
+      while r.startup.firstAudio == nil, Date().timeIntervalSince(t0) < 2 { Thread.sleep(forTimeInterval: 0.002) }
+      let first = Date().timeIntervalSince(t0)
+      Thread.sleep(forTimeInterval: max(0, 1 - Date().timeIntervalSince(t0)))
+      let held = Date().timeIntervalSince(t0)
+      let audio = r.halt()
+      // The first stretch where a room is heard at all (a microphone that is switched on gives zeros, or a ramp, to begin with).
+      let level = stride(from: 0, to: audio.count - 160, by: 160).map { AudioLevel.rms(audio[$0..<($0 + 160)]) }
+      let usual = level.sorted()[level.count / 2]
+      let awake = Double(level.firstIndex { $0 > usual * 0.5 } ?? -1) * 0.01
+      print(String(format: "  %d: ready %.0f ms, first audio %.0f ms, %.0f ms of %.0f missing, hears after %.0f ms more (%@)", n, r.startup.started * 1000, first * 1000, (held - Double(audio.count) / 16_000) * 1000, held * 1000, awake * 1000, r.microphoneName as NSString))
+      Thread.sleep(forTimeInterval: n == 4 ? 6 : 0.5)
+    }
+  }
+
   private static func isBusy(_ id: AudioDeviceID) -> Bool {
     var v: UInt32 = 0
     var size = UInt32(MemoryLayout<UInt32>.size)

@@ -33,7 +33,7 @@ cd "${0:A:h}"
 
 NAME="Fonem"
 BUNDLE_ID="app.fonem.Fonem"
-VERSION="1.2"
+VERSION="1.2.1"
 BUILD_NUMBER="$(date +%Y%m%d%H%M)"
 MIN_MACOS="15.0"
 # Built with the tools from macOS 26 or later, which know Liquid Glass and the language model in macOS.

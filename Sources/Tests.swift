@@ -111,6 +111,14 @@ enum Tests {
       }
       dispatchMain()
     }
+    if let folder = value("--test-mangler") {
+      Task.detached {
+        await testMissing(folder, only: value("--nr").flatMap { Int($0) })
+        SpeechEngine.shared.shutDown()
+        exit(0)
+      }
+      dispatchMain()
+    }
     if let file = value("--test-flyt") {
       let language = value("--sprak")
       let model = value("--modell")
@@ -308,6 +316,10 @@ enum Tests {
     }
     if arg.contains("--test-lydenheter") {
       exit(MicrophoneTests.devices() ? 0 : 1)
+    }
+    if arg.contains("--test-oppstart") {
+      MicrophoneTests.startup()
+      exit(0)
     }
     if arg.contains("--test-airpods") {
       MicrophoneTests.wireless()
@@ -663,6 +675,70 @@ enum Tests {
     } catch {
       print("ERROR: \(error.localizedDescription)")
       return false
+    }
+  }
+
+  /// Looks for words that go missing, in recordings where nobody knows what was said. Each one is run through the same
+  /// pipeline as a dictation, and then once more in short pieces, where little can be skipped. What the short pieces
+  /// heard and the dictation lacks, is counted. Prints only numbers, never what was said, so it can be used on real recordings.
+  static func testMissing(_ folder: String, only: Int?) async {
+    let rate = SpeechEngine.rate
+    let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".wav") }.sorted()
+    let i = Store.settings.value
+    func words(_ s: String) -> [String] { s.split(whereSeparator: \.isWhitespace).map { LanguageBlend.key(String($0)) }.filter { !$0.isEmpty } }
+    /// Which of the words in `a` are found, in order, in `b`.
+    func found(_ a: [String], in b: [String]) -> [Bool] {
+      let n = a.count, m = b.count
+      var l = [[Int]](repeating: [Int](repeating: 0, count: m + 1), count: n + 1)
+      func same(_ x: String, _ y: String) -> Bool { x == y || Double(LanguageBlend.distance(x, y)) <= 0.34 * Double(max(x.count, y.count)) }
+      for x in stride(from: n - 1, through: 0, by: -1) { for y in stride(from: m - 1, through: 0, by: -1) { l[x][y] = same(a[x], b[y]) ? l[x + 1][y + 1] + 1 : max(l[x + 1][y], l[x][y + 1]) } }
+      var out = [Bool](repeating: false, count: n), x = 0, y = 0
+      while x < n, y < m {
+        if same(a[x], b[y]), l[x][y] == l[x + 1][y + 1] + 1 { out[x] = true; x += 1; y += 1 } else if l[x + 1][y] >= l[x][y + 1] { x += 1 } else { y += 1 }
+      }
+      return out
+    }
+    func longestGap(_ f: [Bool]) -> (Int, Int) {
+      var best = 0, at = 0, run = 0
+      for (k, v) in f.enumerated() { run = v ? 0 : run + 1; if run > best { best = run; at = k - run + 1 } }
+      return (best, at)
+    }
+    for (number, file) in files.enumerated() where only == nil || only == number + 1 {
+      guard let audio = try? SoundFile.read(URL(fileURLWithPath: folder).appendingPathComponent(file)), audio.count > rate / 2 else { continue }
+      var passes: [SpeechEngine.Pass] = []
+      SpeechEngine.shared.onPass = { passes.append($0) }
+      var chunks: [[Float]] = []
+      var cut = 0, n = 0
+      while n < audio.count {
+        n = min(audio.count, n + rate / 5)
+        if let k = Dictation.cutPoint(total: n, cutIndex: cut, longest: Stitcher.chunkSeconds, slice: { Array(audio[max(0, min($0, n))..<n]) }), k > cut {
+          chunks.append(Array(audio[cut..<k]))
+          cut = k
+        }
+      }
+      if cut < audio.count { chunks.append(Array(audio[cut...])) }
+      let o = Session(settings: i)
+      for bit in chunks { await Dictation.processChunk(o, bit) }
+      await Dictation.finishChunks(o)
+      SpeechEngine.shared.onPass = nil
+      let raw = words(o.result.1.joined(separator: " ")), done = words(Dictation.joinChunks(o.result.0))
+      var reference: [String] = []
+      for bit in Dictation.splitUp(audio, longest: 11) {
+        if let t = try? SpeechEngine.shared.transcribe(bit, model: i.model, language: i.language, prompt: "") { reference += words(t.text) }
+      }
+      let a = found(reference, in: raw), b = found(reference, in: done)
+      let (g1, p1) = longestGap(a), (g2, p2) = longestGap(b)
+      let lost = passes.flatMap(\.parts).filter { !$0.kept }
+      let late = passes.compactMap { $0.parts.first?.from }.max() ?? 0
+      var holes = 0.0
+      for p in passes { var end = 0.0; for s in p.parts { holes = max(holes, s.from - end); end = max(end, s.to) }; holes = max(holes, p.seconds - end) }
+      let voice = audio.indices.filter { $0 % (rate / 50) == 0 && $0 + rate / 50 <= audio.count }.map { AudioLevel.rms(audio[$0..<($0 + rate / 50)]) }
+      let loud = voice.sorted()[voice.count * 85 / 100]
+      let onset = Double(voice.firstIndex { $0 > loud * 0.35 } ?? -1) * 0.02
+      print(String(format: "%2d  %5.1f s  bits %d  ref %3d  raw %3d  final %3d  | gap raw %2d@%d  gap final %2d@%d | start %d/%d %d/%d | thrown away %d (%d words) maxNoSpeech %.2f late %.1f hole %.1f | onset %.2f loud %.4f first100ms %.4f%@",
+        number + 1, Double(audio.count) / Double(rate), chunks.count, reference.count, raw.count, done.count, g1, p1, g2, p2,
+        a.prefix(8).filter { $0 }.count, min(8, a.count), b.prefix(8).filter { $0 }.count, min(8, b.count),
+        lost.count, lost.reduce(0) { $0 + $1.words }, passes.flatMap(\.parts).map(\.noSpeech).max() ?? 0, late, holes, onset, loud, voice.prefix(5).max() ?? 0, g2 >= 4 ? "  <<<" : ""))
     }
   }
 
@@ -1322,6 +1398,25 @@ enum Tests {
       f.after = ""
       check("no space in front of Chinese text", Paster.adapt("我很好。", to: f, spaceAfter: true), "我很好。")
     }
+    // --- Words the speech model skipped ---
+    func heard(_ s: String, _ p: Float = 0.9) -> [EngineWord] { s.split(separator: " ").map { EngineWord(text: String($0), p: p) } }
+    func filled(_ a: String, _ b: String, _ p: Float = 0.9) -> String { Omissions.fill(heard(a), heard(b, p))?.map(\.text).joined(separator: " ") ?? "unchanged" }
+    let wholeThing = "Jeg tenkte at vi kunne møtes på onsdag, og så kan vi snakke om planen for neste uke."
+    check("skipped words: the beginning is put back", filled("Og så kan vi snakke om planen for neste uke.", "Jeg tenkte at vi kunne møtes på onsdag, og så kan vi snakke om planen for neste uke."), "Jeg tenkte at vi kunne møtes på onsdag. Og så kan vi snakke om planen for neste uke.")
+    check("… the middle", filled("Jeg tenkte at vi kunne snakke om planen for neste uke.", "Jeg tenkte at vi kunne møtes på onsdag og så kan vi snakke om planen for neste uke."), "Jeg tenkte at vi kunne møtes på onsdag og så kan vi snakke om planen for neste uke.")
+    check("… the end", filled("Jeg tenkte at vi kunne møtes på onsdag.", "Jeg tenkte at vi kunne møtes på onsdag. Da kan du ta med kaken."), "Jeg tenkte at vi kunne møtes på onsdag. Da kan du ta med kaken.")
+    check("… and all of it", filled("", wholeThing), wholeThing)
+    check("what the main model wrote stays, spelling and all", filled("Vi må sende det til Klaviyo før helgen.", "Vi må sende det til klavia før helgen, og så må vi ringe Kari."), "Vi må sende det til Klaviyo før helgen. Og så må vi ringe Kari.")
+    check("a stray word in the middle of a long hole gives way", filled("Vi møtes klokka ti, hunden så drar vi videre til byen.", "Vi møtes klokka ti, jeg tar med kaffe, Per kan ta med brus, så drar vi videre til byen."), "Vi møtes klokka ti, jeg tar med kaffe, Per kan ta med brus, så drar vi videre til byen.")
+    check("nothing is missing", filled(wholeThing, wholeThing), "unchanged")
+    check("a word or two is a matter of taste", filled("Jeg kommer i morgen tidlig.", "Altså, jeg kommer ja da i morgen tidlig."), "unchanged")
+    check("other words for the same thing are no hole", filled("Vi møtes klokka ti foran den gamle butikken i byen.", "Vi møtes klokka ti ved siden av en eller annen butikken i byen."), "unchanged")
+    check("a false start is not put back", filled("Jeg skal ta bussen hjem i dag.", "Jeg skal ta bussen jeg skal ta bussen hjem i dag."), "unchanged")
+    check("an unsure model gets no say", filled("Og så kan vi snakke om planen for neste uke.", wholeThing, 0.4), "unchanged")
+    check("two models that heard different things change nothing", filled("Katten sover på sofaen hele dagen.", "I morgen blir det regn over det meste av landet."), "unchanged")
+    check("words made up from noise are not put in", filled("Vi ses på mandag.", "Vi ses på mandag. Takk for at du så på!"), "unchanged")
+    check("the same word over and over is made up", filled("Vi ses på mandag.", "Vi ses på mandag. ja ja ja ja ja ja ja"), "unchanged")
+
     check("what speech models make up from noise is known in other languages", "\(["Vielen Dank fürs Zuschauen!", "Untertitel der Amara.org-Community", "Sous-titres réalisés par la communauté d'Amara.org", "¡Gracias por ver el video!", "ご視聴ありがとうございました。", "Продолжение следует...", "谢谢观看", "Субтитры сделал DimaTorzok"].allSatisfy(Cleanup.isHallucination))", "true")
     check("… but ordinary sentences are not taken for it", "\(["Untertitel hinzufügen, bitte.", "Vielen Dank für die Hilfe.", "Gracias por venir.", "ありがとうございました。", "谢谢"].contains(where: Cleanup.isHallucination))", "false")
     do {
@@ -2491,6 +2586,40 @@ enum Tests {
           }
         }
         RunLoop.main.add(pending, forMode: .common)
+      }
+    case "rask", "rask-avbryt":
+      // The key is pressed again while the first text is still being written. Nothing may be lost.
+      var texts: [String] = []
+      d.testOutput = { t in
+        texts.append(t.trimmingCharacters(in: .whitespaces))
+        print("\(timestamp())  TEXT \(texts.count): \(t)")
+      }
+      let expected = scenario == "rask" ? 2 : 1
+      after(start) { send(.down(command: false), "hurtigtast ned") }
+      after(start + secs + 0.3) {
+        send(.up, "hurtigtast opp")
+        after(0.25) {
+          if d.phase != .processing { print("         (the first text was already done)") }
+          send(.down(command: false), "hurtigtast ned igjen")
+        }
+        after(0.25 + (scenario == "rask" ? secs + 0.3 : 0.15)) { send(.up, "hurtigtast opp") }
+        let deadline = Date().addingTimeInterval(secs + 60)
+        after(0.25 + (scenario == "rask" ? secs + 0.5 : 1.2)) {
+          let pending = Timer(timeInterval: 0.05, repeats: true) { t in
+            guard (texts.count >= expected && d.phase == .idle) || Date() > deadline else { return }
+            t.invalidate()
+            after(1.0) {
+              var failure: [String] = []
+              if texts.count != expected || texts.contains(where: \.isEmpty) { failure.append("\(texts.count) texts came out, expected \(expected)") }
+              if Set(texts).count > 1 { failure.append("the two texts differed") }
+              if d.phase != .idle { failure.append("the app did not come to rest: \(d.phase.rawValue)") }
+              if Store.history.value.count != rowsBefore + expected { failure.append("the history got \(Store.history.value.count - rowsBefore) rows, expected \(expected)") }
+              print("         phases: \(phases.joined(separator: " → "))")
+              shutDown(failure)
+            }
+          }
+          RunLoop.main.add(pending, forMode: .common)
+        }
       }
     case "ingen-tale":
       // Silence or noise: no text, no row in the history.

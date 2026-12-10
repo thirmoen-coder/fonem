@@ -479,7 +479,7 @@ final class Overlay: NSObject {
   func refresh() {
     let d = Dictation.shared
     let i = Store.settings.value
-    if model.phase != d.phase { model.phase = d.phase }
+    if model.phase != d.visiblePhase { model.phase = d.visiblePhase }
     if model.command != d.commandMode { model.command = d.commandMode }
     if model.showWhenIdle != i.alwaysShowPill { model.showWhenIdle = i.alwaysShowPill }
     if model.placement != i.pillPlacement {
