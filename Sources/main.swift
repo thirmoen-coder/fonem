@@ -6,7 +6,7 @@ import AppKit
 //  Hold a key, speak, release: the text appears where the cursor is.
 //  The speech is turned into text by a model that runs locally
 //  (NB-Whisper from the National Library of Norway), and cleaned up by the language
-//  model that comes with macOS. Nothing is sent anywhere.
+//  model that comes with macOS. Nothing you say is sent anywhere.
 //
 //  Built by build.sh (swiftc, no Xcode project).
 // ============================================================
@@ -40,7 +40,9 @@ enum AppCore {
   static func relaunch(quietly: Bool = false) {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/sh")
-    p.arguments = ["-c", quietly ? "sleep 0.8; /usr/bin/open \"$0\" --args --stille" : "sleep 0.8; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+    // Waits until this one has quit: before that, “open” would only bring it forward.
+    let wait = "n=0; while kill -0 $1 2>/dev/null && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done; sleep 0.3; "
+    p.arguments = ["-c", wait + (quietly ? "/usr/bin/open \"$0\" --args --stille" : "/usr/bin/open \"$0\""), Bundle.main.bundlePath, "\(ProcessInfo.processInfo.processIdentifier)"]
     try? p.run()
     NSApp.terminate(nil)
   }
@@ -166,6 +168,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       Tests.runLive(divide: a[n + 1], file: n + 2 < a.count ? a[n + 2] : nil, app: n + 3 < a.count ? a[n + 3] : nil)
     }
 
+    Updates.shared.start()
+    // For tests on a machine of its own: updates for real, from a test server, and starts the new version.
+    if CommandLine.arguments.contains("--oppdater-naa"), Updates.testAddress != nil {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Updates.shared.check { _ in Updates.shared.install() } }
+    }
+    if CommandLine.arguments.contains("--ny-utgave"), ProcessInfo.processInfo.environment["FONEM_DATA"] != nil { Updates.shared.pretend("9.9") }
+
     let i = Store.settings.value
     // Developer flags ask for the window explicitly. Otherwise Fonem starts quietly in the menu bar at login,
     // and when the user is in another app in full screen (the window should not cover what they are doing).
@@ -206,6 +215,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "slett-alt": m.confirmDeleteAll = true
         case "slett-rad": m.rowToDelete = m.rows.first
         case "tast": m.captureKey()
+        case "tilbakemelding": m.giveFeedback()
+        case "oppdatering": Updates.shared.pretend("9.9"); Updates.shared.isPresented = true
         default: break
         }
         if let b = value("--beskjed") { m.si(b, failure: CommandLine.arguments.contains("--feil")) }
@@ -249,6 +260,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Overlay.shared.showCard(Card(heading: t("Diktering avbrutt"), button: t("Angre"), handling: "angre", seconds: 30))
       case "kort-feil":
         Overlay.shared.showCard(Card(kind: .failure, heading: t("Fonem har ikke tilgang til mikrofonen"), text: t("Slå den på i Systeminnstillinger."), button: t("Åpne"), handling: "apne-mikrofon", seconds: 30))
+      case "kort-oppdatering":
+        if let r = AppRelease(tag: "9.9") { var k = Updates.card(r); k.seconds = 30; Overlay.shared.showCard(k) }
       case "kort-hint":
         Overlay.shared.showCard(Card(kind: .hint, heading: t("Hold inne fn mens du snakker"), text: t("Dobbelttrykk for å diktere uten å holde."), seconds: 30))
       default: break
@@ -296,6 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   // MARK: The menu
 
   @objc private func showSettings() { MainWindow.shared.present(page: "innstillinger") }
+  @objc private func giveFeedback() { MainWindow.shared.giveFeedback() }
   @objc private func showHome() { MainWindow.shared.present() }
   @objc private func closeWindow() { MainWindow.shared.dismiss() }
 
@@ -307,6 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.addItem(.separator())
     let input = app.addItem(withTitle: t("Innstillinger …"), action: #selector(showSettings), keyEquivalent: ",")
     input.target = self
+    app.addItem(withTitle: t("Gi tilbakemelding …"), action: #selector(giveFeedback), keyEquivalent: "").target = self
     app.addItem(.separator())
     app.addItem(withTitle: t("Skjul Fonem"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     let others = app.addItem(withTitle: t("Skjul andre"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")

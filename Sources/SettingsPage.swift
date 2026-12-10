@@ -615,7 +615,7 @@ struct PrivacyTab: View {
 
   var body: some View {
     Surface {
-      Paragraph(t("**Alt skjer på denne Macen.** Lyden gjøres om til tekst av en modell som kjører lokalt, og teksten ryddes av språkmodellen som følger med macOS. Ingenting sendes til noen tjeneste, og Fonem har ingen konto, ingen sporing og ingen kostnad."))
+      Paragraph(t("**Alt skjer på denne Macen.** Lyden gjøres om til tekst av en modell som kjører lokalt, og teksten ryddes av språkmodellen som følger med macOS. Ingenting av det du sier, sendes noe sted, og Fonem har ingen konto, ingen sporing og ingen kostnad. Nettet brukes bare til å hente talemodellen, til å se etter nye utgaver, og når du selv sender en tilbakemelding."))
         .padding(Metrics.input)
     }
 
@@ -660,6 +660,9 @@ struct AboutTab: View {
       }
       .padding(Metrics.input)
     }
+
+    Caption(t("Oppdatering"))
+    Surface { UpdateRows(m: m) }
 
     Caption(t("Tillatelser"))
     Surface {

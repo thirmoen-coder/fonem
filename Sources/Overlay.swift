@@ -235,6 +235,7 @@ struct CardView: View {
     case .info: return ("checkmark.circle.fill", Color(red: 0.42, green: 0.86, blue: 0.56))
     case .failure: return ("exclamationmark.triangle.fill", Color(red: 1, green: 0.62, blue: 0.26))
     case .hint: return ("lightbulb.fill", Color(red: 1, green: 0.84, blue: 0.4))
+    case .update: return ("arrow.down.circle.fill", Palette.accent)
     }
   }
 

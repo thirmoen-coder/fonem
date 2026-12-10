@@ -26,7 +26,8 @@ curl -fsSL https://fonem.app/install.sh | zsh
 It downloads the latest [release](https://github.com/thirmoen-coder/fonem/releases/latest),
 checks its checksum and signature, puts Fonem in Applications and opens it.
 Fonem then walks you through microphone and Accessibility access and downloads
-the speech model once. Paste the same line again to update. You can read what
+the speech model once. Fonem tells you when there is
+a new version, and updates with one click. You can read what
 the line does in [install.sh](install.sh).
 
 Fonem is not yet notarized by Apple. Installed this way, macOS opens it without

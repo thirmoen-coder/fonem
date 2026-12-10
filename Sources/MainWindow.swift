@@ -92,6 +92,22 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
   static let dockDelay: TimeInterval = 0.3
 
+  /// The window with the feedback form open. The form waits until the window is there to show it on.
+  func giveFeedback() {
+    let open = isShown
+    present()
+    DispatchQueue.main.asyncAfter(deadline: .now() + (open ? 0 : Self.dockDelay + 0.4)) { self.model.giveFeedback() }
+  }
+
+  /// The window with the question about updating open.
+  func showUpdate() {
+    let open = isShown
+    present()
+    DispatchQueue.main.asyncAfter(deadline: .now() + (open ? 0 : Self.dockDelay + 0.4)) {
+      if Updates.shared.available != nil { Updates.shared.isPresented = true }
+    }
+  }
+
   private func bringForward(activate: Bool) {
     if win == nil { build() }
     guard let win else { return }

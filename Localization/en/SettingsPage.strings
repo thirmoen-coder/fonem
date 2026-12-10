@@ -143,7 +143,7 @@
 "Aldri" = "Never";
 
 /* Personvern */
-"**Alt skjer på denne Macen.** Lyden gjøres om til tekst av en modell som kjører lokalt, og teksten ryddes av språkmodellen som følger med macOS. Ingenting sendes til noen tjeneste, og Fonem har ingen konto, ingen sporing og ingen kostnad." = "**Everything happens on this Mac.** The audio is turned into text by a model that runs locally, and the text is cleaned up by the language model that comes with macOS. Nothing is sent to any service, and Fonem has no account, no tracking, and no cost.";
+"**Alt skjer på denne Macen.** Lyden gjøres om til tekst av en modell som kjører lokalt, og teksten ryddes av språkmodellen som følger med macOS. Ingenting av det du sier, sendes noe sted, og Fonem har ingen konto, ingen sporing og ingen kostnad. Nettet brukes bare til å hente talemodellen, til å se etter nye utgaver, og når du selv sender en tilbakemelding." = "**Everything happens on this Mac.** The audio is turned into text by a model that runs locally, and the text is cleaned up by the language model that comes with macOS. Nothing you say is sent anywhere, and Fonem has no account, no tracking, and no cost. The network is used only to download the speech model, to look for new versions, and when you choose to send feedback.";
 "Det som lagres" = "What’s stored";
 "Lagre historikk" = "Save history";
 "Tekstene du dikterer, vises under Hjem." = "The text you dictate appears under Home.";

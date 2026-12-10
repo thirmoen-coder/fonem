@@ -2,8 +2,9 @@ import Foundation
 
 // ============================================================
 //  Downloads a speech model from Hugging Face and puts it in
-//  ~/Library/Application Support/Fonem/Modeller/. This is the
-//  only time the app uses the network.
+//  ~/Library/Application Support/Fonem/Modeller/. Besides this, the
+//  network is used for feedback the user sends (Feedback.swift) and
+//  for asking GitHub about new versions (Updates.swift). Nothing else.
 // ============================================================
 
 final class ModelDownloader: NSObject, URLSessionDownloadDelegate {

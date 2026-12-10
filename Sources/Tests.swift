@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Foundation
+import SwiftUI
 
 // ============================================================
 //  Test runs from the command line — the same code the app uses.
@@ -17,6 +18,10 @@ import Foundation
 //    FONEM_DATA=<empty folder> Fonem --test-nedlasting turbo-q5 <url> [audio.wav] [--sprak no]
 //                                       [--vent-feil | --avbryt]
 //                                       (first run: fetch model, save, load and transcribe)
+//    FONEM_DATA=<empty folder> FONEM_TILBAKEMELDING=<url> Fonem --test-tilbakemelding ok|busy|server|offline
+//                                       (sends one feedback message to a test server and checks the answer)
+//    FONEM_DATA=<empty folder> FONEM_OPPDATERING=<url> Fonem --test-oppdatering <copy of Fonem.app> [--venter ok|damaged|place|system|download]
+//                                       (replaces the copy with the version on a test server)
 // ============================================================
 
 enum Tests {
@@ -32,6 +37,22 @@ enum Tests {
       testDownload(
         model: arg[i + 1], address: arg[i + 2], audio: audio, language: value("--sprak") ?? "no",
         expectFailure: arg.contains("--vent-feil"), cancel: arg.contains("--avbryt"))
+      dispatchMain()
+    }
+    if let file = value("--bilde-tilbakemelding") {
+      drawFeedback(to: file, filled: arg.contains("--utfylt"))
+      exit(0)
+    }
+    if let file = value("--bilde-oppdatering") {
+      drawUpdate(to: file, failed: arg.contains("--feil"))
+      exit(0)
+    }
+    if let app = value("--test-oppdatering") {
+      testUpdate(app, expected: value("--venter") ?? "ok")
+      dispatchMain()
+    }
+    if let expected = value("--test-tilbakemelding") {
+      testFeedback(expected)
       dispatchMain()
     }
     if let file = value("--transkriber") {
@@ -938,6 +959,18 @@ enum Tests {
     await tidy("spoken numbers become a list", "Tre ting før jul. En, ringe Andreas. To, sende tilbudet. Og tre, booke møtet. Så tar vi ferie.", "Tre ting før jul.\n1. Ringe Andreas.\n2. Sende tilbudet.\n3. Booke møtet.\nSå tar vi ferie.")
     await tidy("counting is not a list", "Jeg teller en, to, tre, og så løper vi.", "Jeg teller en, to, tre, og så løper vi.")
     light.level = .light
+    // New versions: numbers are compared as numbers, and a half-finished release is not offered.
+    for (new, old, expected) in [("1.10", "1.9", true), ("1.2", "1.2.0", false), ("v1.2.1", "1.2", true), ("1.1", "1.2", false), ("2", "1.9.9", true), ("", "1.2", false), ("1.2-beta", "1.1", false), ("nightly", "1.1", false)] {
+      check("version \(new) newer than \(old)", "\(AppRelease.isNewer(new, than: old))", "\(expected)")
+    }
+    func released(_ json: String) -> String { Updates.parse(Data(json.utf8))?.version ?? "-" }
+    let files = #""assets":[{"name":"Fonem.zip"},{"name":"Fonem.zip.sha256"}]"#
+    check("a release", released(#"{"tag_name":"v1.3","draft":false,"prerelease":false,"# + files + "}"), "1.3")
+    check("a release without the app is not offered", released(#"{"tag_name":"v1.3","assets":[]}"#), "-")
+    check("a draft is not offered", released(#"{"tag_name":"v1.3","draft":true,"# + files + "}"), "-")
+    check("a prerelease is not offered", released(#"{"tag_name":"v1.3","prerelease":true,"# + files + "}"), "-")
+    check("an error from GitHub", released(#"{"message":"API rate limit exceeded"}"#), "-")
+    check("not JSON", released("<html>"), "-")
     func safe(_ name: String, _ input: String, _ out: String, _ expected: Bool) { check(name, "\(LanguageModel.isSafe(input: input, out: out))", "\(expected)") }
     safe("guard: too much taken back is rejected", "hei maria takk for praten jeg sender tilbudet på fredag nei vent på torsdag", "Hei Maria, på torsdag.", false)
     safe("guard: starting over may take more", "jeg sender tilbudet til dere på fredag nei vent jeg sender tilbudet på torsdag", "Jeg sender tilbudet på torsdag.", true)
@@ -2651,5 +2684,104 @@ enum Prompt {
       parts.append(String(end))
     }
     return parts.joined(separator: " ")
+  }
+}
+
+extension Tests {
+  // MARK: Feedback
+
+  /// Checks what is sent, and sends it once to the test server in FONEM_TILBAKEMELDING.
+  static func testFeedback(_ expected: String) {
+    var failed = 0
+    func check(_ name: String, _ ok: Bool) {
+      print("\(ok ? "✓" : "✗") \(name)")
+      if !ok { failed += 1 }
+    }
+    guard ProcessInfo.processInfo.environment["FONEM_DATA"] != nil else {
+      print("✗ FONEM_DATA must be set")
+      exit(1)
+    }
+    let bare = Feedback.payload(kind: .wish, message: "  Test  \n", contact: " ", includeDetails: false)
+    check("only the message when the switch is off", bare == ["type": "onske", "tekst": "Test"])
+    let full = Feedback.payload(kind: .bug, message: "Test æøå “quote”", contact: "a@example.com", includeDetails: true)
+    check("details and contact", Set(full.keys) == ["type", "tekst", "kontakt", "app", "macos", "mac", "sprak"])
+    check("every detail that is sent is shown", full["app"].map(Feedback.details.contains) == true && Feedback.details.contains(full["mac"] ?? "-") && Feedback.details.contains(full["macos"] ?? "-"))
+    check("never the real server in a test", Feedback.address?.host != "fonem.app")
+    Feedback.send(full) { failure in
+      let got: String
+      switch failure {
+      case nil: got = "ok"
+      case .busy: got = "busy"
+      case .server: got = "server"
+      case .offline: got = "offline"
+      }
+      check("answer \(got), expected \(expected)", got == expected)
+      exit(failed == 0 ? 0 : 1)
+    }
+  }
+
+  /// Draws the form to a PNG without showing a window. A sheet cannot be captured when its window is on another desktop.
+  static func drawFeedback(to file: String, filled: Bool) {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    let form = FeedbackForm()
+    if filled {
+      form.kind = .wish
+      form.message = "Jeg skulle ønske at Fonem kunne lese teksten høyt for meg etterpå."  // Demo text. lang: ok
+      form.failure = t("Fikk ikke sendt meldingen. Sjekk at Macen er på nett, og prøv igjen.")
+    }
+    let view = NSHostingView(rootView: FeedbackFormView(m: .shared, s: form).environment(\.colorScheme, .dark).background(Color(white: 0.16)))
+    view.appearance = NSAppearance(named: .darkAqua)
+    view.frame = NSRect(origin: .zero, size: view.fittingSize)
+    let win = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    win.contentView = view
+    RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+    view.layoutSubtreeIfNeeded()
+    guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+    view.cacheDisplay(in: view.bounds, to: image)
+    try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+  }
+
+  // MARK: New versions
+
+  static func testUpdate(_ path: String, expected: String) {
+    guard ProcessInfo.processInfo.environment["FONEM_DATA"] != nil, Updates.testAddress != nil else {
+      print("✗ FONEM_DATA and FONEM_OPPDATERING must be set")
+      exit(1)
+    }
+    let app = URL(fileURLWithPath: path)
+    func version() -> String { (NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String) ?? "-" }
+    Task {
+      let before = version()
+      let latest = await Updates.latest()
+      print("on the server: \(latest?.version ?? "-") · this: \(App.version) · newer: \(latest.map { AppRelease.isNewer($0.version, than: App.version) } ?? false)")
+      var got = "ok"
+      do { print("keeps its access: \(try await Updates.replace(app) { _ in }) · signed without a certificate: \(Updates.losesAccess)") } catch { got = (error as? Updates.Failure).map { "\($0)" } ?? "\(error)" }
+      let after = version()
+      let left = ((try? FileManager.default.contentsOfDirectory(atPath: app.deletingLastPathComponent().path)) ?? []).filter { $0.hasPrefix(".fonem-oppdatering") }
+      let ok = got == expected && (got == "ok" ? after != before && after == latest?.version : after == before) && left.isEmpty
+      print("\(ok ? "✓" : "✗") \(got), expected \(expected) · \(before) → \(after) · \(left.count) files left behind")
+      exit(ok ? 0 : 1)
+    }
+  }
+
+  /// Draws the question about updating to a PNG without showing a window.
+  static func drawUpdate(to file: String, failed: Bool) {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    Updates.shared.pretend("9.9")
+    let view = NSHostingView(rootView: UpdateView(u: .shared).environment(\.colorScheme, .dark).background(Color(white: 0.16)))
+    view.appearance = NSAppearance(named: .darkAqua)
+    view.frame = NSRect(origin: .zero, size: view.fittingSize)
+    let win = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    win.contentView = view
+    RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+    if failed { Updates.shared.failure = t("Fonem fikk ikke byttet ut seg selv. Lim inn denne linja i Terminal i stedet:") }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    view.setFrameSize(view.fittingSize)
+    view.layoutSubtreeIfNeeded()
+    guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+    view.cacheDisplay(in: view.bounds, to: image)
+    try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
   }
 }

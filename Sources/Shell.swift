@@ -26,15 +26,25 @@ struct SidebarItem: Identifiable {
 
 struct RootView: View {
   @ObservedObject var m: AppModel
+  @ObservedObject var feedback: FeedbackForm = AppModel.shared.feedbackForm
+  @ObservedObject var updates = Updates.shared
 
   var body: some View {
     Group {
       if m.i.onboardingDone && !m.forceOnboarding {
         Shell(m: m)
       } else {
+        // The ones who get stuck here are the ones who need to say so.
         Onboarding(m: m)
+          .overlay(alignment: .bottomLeading) {
+            FeedbackButton { m.giveFeedback() }
+              .fixedSize()
+              .padding(12)
+          }
       }
     }
+    .sheet(isPresented: $feedback.isPresented) { FeedbackFormView(m: m, s: feedback) }
+    .sheet(isPresented: $updates.isPresented) { UpdateView(u: updates) }
     .overlay(alignment: .bottom) {
       if let b = m.notice {
         NoticeView(notice: b)
@@ -49,6 +59,7 @@ struct RootView: View {
 
 struct Shell: View {
   @ObservedObject var m: AppModel
+  @ObservedObject var updates = Updates.shared
 
   var body: some View {
     NavigationSplitView {
@@ -64,7 +75,19 @@ struct Shell: View {
         .padding(.top, 4)
       }
       .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 260)
-      .safeAreaInset(edge: .bottom, spacing: 0) { StatusBar(m: m) }
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+          if let new = updates.available {
+            UpdateButton(release: new) { updates.isPresented = true }
+              .padding(.horizontal, 10)
+              .padding(.top, 8)
+          }
+          StatusBar(m: m)
+          FeedbackButton { m.giveFeedback() }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
+        }
+      }
     } detail: {
       Group {
         switch m.page ?? "hjem" {
@@ -126,17 +149,18 @@ struct SidebarRow: View {
   }
 }
 
-/// At the bottom of the sidebar: is the app ready, is it listening, is something missing?
+/// Near the bottom of the sidebar: is the app ready, is it listening, is something missing?
 struct StatusBar: View {
   @ObservedObject var m: AppModel
 
   var body: some View {
     let s = m.status
-    HStack(spacing: 7) {
+    HStack(spacing: 8) {
       Circle()
         .fill(s.tone)
         .frame(width: 7, height: 7)
         .shadow(color: s.tone.opacity(0.7), radius: 4)
+        .frame(width: 22)
       Text(s.text)
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
@@ -144,8 +168,9 @@ struct StatusBar: View {
       if s.keyStroke { KeyCombo(m.hotkey) }
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, 18)
-    .padding(.vertical, 14)
+    .padding(.horizontal, 17)
+    .padding(.top, 14)
+    .padding(.bottom, 8)
     .accessibilityElement(children: .combine)
   }
 }

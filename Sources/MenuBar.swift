@@ -148,6 +148,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
     }
     _ = menuItem(t("Innstillinger …"), #selector(openSettings), keyStroke: forPill ? "" : ",")
     if !forPill {
+      _ = menuItem(t("Gi tilbakemelding …"), #selector(giveFeedback))
+      if let new = Updates.shared.available { _ = menuItem(t("Oppdater til Fonem \(new.version) …"), #selector(showUpdate)) }
+    }
+    if !forPill {
       menu.addItem(.separator())
       _ = menuItem(t("Avslutt Fonem"), #selector(shutDown), keyStroke: "q")
     }
@@ -162,6 +166,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
   }
   @objc private func stopMeeting() { MeetingRecorder.shared.halt() }
   @objc private func openHistory() { MainWindow.shared.present(page: "hjem") }
+  @objc private func giveFeedback() { MainWindow.shared.giveFeedback() }
+  @objc private func showUpdate() { MainWindow.shared.showUpdate() }
   @objc private func openSettings() { MainWindow.shared.present(page: "innstillinger") }
   @objc private func notepad() {
     // The menu must close first, otherwise it takes the keyboard back.

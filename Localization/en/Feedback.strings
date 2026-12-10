@@ -1,0 +1,27 @@
+/* Feedback.swift */
+"Feil" = "Bug";
+"Ønske" = "Idea";
+"Annet" = "Other";
+"Hva gikk galt?" = "What went wrong?";
+"Hva savner du?" = "What’s missing?";
+"Hva vil du si?" = "What’s on your mind?";
+"Hva gjorde du, hva skjedde, og hva hadde du ventet?" = "What did you do, what happened, and what did you expect?";
+"Hva skulle du ønske at Fonem kunne gjøre?" = "What do you wish Fonem could do?";
+"Ris, ros eller et spørsmål." = "Praise, complaints or a question.";
+"Gi tilbakemelding" = "Send feedback";
+"Gi tilbakemelding …" = "Send Feedback…";
+"Meld fra om en feil, eller fortell hva du savner." = "Report a bug, or say what’s missing.";
+"Fant du en feil, eller savner du noe? Alt blir lest, og det er slik Fonem blir bedre." = "Found a bug, or missing something? Every message is read, and it’s how Fonem gets better.";
+"Hva det gjelder" = "What it’s about";
+"E-post" = "Email";
+"Valgfritt. Bare hvis du vil ha svar." = "Optional. Only if you want a reply.";
+"navn@eksempel.no" = "name@example.com";
+"Ta med versjonene, så feilen er lettere å finne" = "Include versions, so the bug is easier to find";
+"Sendes først når du trykker Send. Lyd, dikteringer og historikk blir aldri med." = "Nothing is sent until you press Send. Audio, dictations and history are never included.";
+"Kopier teksten" = "Copy text";
+"Sender …" = "Sending…";
+"Send" = "Send";
+"Takk! Meldingen er sendt." = "Thanks! Your message was sent.";
+"Fikk ikke sendt meldingen. Sjekk at Macen er på nett, og prøv igjen." = "Couldn’t send the message. Check that your Mac is online and try again.";
+"Du har sendt flere meldinger på kort tid. Prøv igjen om en time." = "You’ve sent several messages in a short time. Try again in an hour.";
+"Meldingen kom ikke fram akkurat nå. Prøv igjen om litt." = "The message didn’t get through just now. Try again in a little while.";

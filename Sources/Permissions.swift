@@ -74,6 +74,18 @@ enum Permissions {
     do { try p.run() } catch { requestAccessibility() }
   }
 
+  /// The same, without asking again: for right before the app is replaced by a new version.
+  static func forgetAccessibility() {
+    guard ProcessInfo.processInfo.environment["FONEM_DATA"] == nil, let bundle = Bundle.main.bundleIdentifier else { return }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+    p.arguments = ["reset", "Accessibility", bundle]
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return }
+    p.waitUntilExit()
+  }
+
   enum Side { case microphone, accessibility, keyboard, audio }
 
   static func reveal(_ page: Side) {

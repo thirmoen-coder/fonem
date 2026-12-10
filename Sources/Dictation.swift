@@ -15,7 +15,7 @@ import AppKit
 
 /// The message shown above the pill.
 struct Card: Equatable {
-  enum Kind { case info, failure, hint }
+  enum Kind { case info, failure, hint, update }
   var id = UUID().uuidString
   var kind: Kind = .info
   var heading: String
@@ -885,6 +885,7 @@ final class Dictation {
     case "apne-modell": onOpen?("innstillinger")
     case "apne-innstillinger": onOpen?("innstillinger")
     case "apne": onOpen?("hjem")
+    case "oppdater": MainWindow.shared.showUpdate()
     default: _ = Meetings.perform(handling, reveal: onOpen)
     }
   }

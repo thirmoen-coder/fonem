@@ -18,10 +18,9 @@
 #                  a local (ad hoc) signature. With a certificate, macOS
 #                  remembers the permissions (microphone, accessibility)
 #                  from build to build.
-#    FONEM_SIGNER=-            always ad hoc. This is how the release that
-#                              is published for download is built when
-#                              there is no Developer ID certificate.
-#    FONEM_SIGNER="<name>"     exactly this certificate.
+#    FONEM_SIGNER=-            always ad hoc.
+#    FONEM_SIGNER="<name>"     exactly this certificate. Tools/release.sh uses
+#                              the one called "Fonem" for every release.
 #
 #  Notarization: if the app is signed with "Developer ID Application" and
 #  FONEM_NOTAR is the name of a keychain profile created with
@@ -34,7 +33,7 @@ cd "${0:A:h}"
 
 NAME="Fonem"
 BUNDLE_ID="app.fonem.Fonem"
-VERSION="1.1"
+VERSION="1.2"
 BUILD_NUMBER="$(date +%Y%m%d%H%M)"
 MIN_MACOS="15.0"
 # Built with the tools from macOS 26 or later, which know Liquid Glass and the language model in macOS.

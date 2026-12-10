@@ -146,6 +146,7 @@ struct Settings: Codable, Equatable {
   var polish: Bool = false                // experimental: ⌥ 1 fixes typos and punctuation in selected text
   var learnWords: Bool = true                 // suggest words for the dictionary when you correct a dictation
   var fixEnglishWords: Bool = true             // a multilingual model listens alongside and fixes English words in Norwegian speech
+  var checkUpdates: Bool = true                 // ask GitHub once a day whether there is a newer version
   var appLanguage: String = "system"          // interface language: system, nb or en (takes effect from next launch)
 
   init() {}
@@ -189,11 +190,12 @@ struct Settings: Codable, Equatable {
     polish = read(.polish, s.polish)
     learnWords = read(.learnWords, s.learnWords)
     fixEnglishWords = read(.fixEnglishWords, s.fixEnglishWords)
+    checkUpdates = read(.checkUpdates, s.checkUpdates)
     appLanguage = read(.appLanguage, s.appLanguage)
   }
 
   /// The names on disk. They never change, so saved data from older versions can be read.
-  enum CodingKeys: String, CodingKey { case hotkey = "hurtigtast", customKeyCode = "egenTastekode", customModifiers = "egneModifikatorer", customDisplay = "egenVisning", language = "sprak", model = "modell", cleanup = "rydding", voiceCommands = "talekommandoer", removeFillerWords = "fjernFyllord", paragraphs = "avsnitt", detectCalls = "oppdagSamtaler", blockEmoji = "sperrEmoji", stylePersonal = "stilPersonlig", styleWork = "stilJobb", styleEmail = "stilEpost", styleOther = "stilAnnet", sounds = "lyder", volume = "lydstyrke", muteMedia = "dempMedier", microphone = "mikrofon", alwaysShowPill = "visPilleAlltid", pillPlacement = "pilleplass", launchAtLogin = "startVedInnlogging", saveHistory = "lagreHistorikk", spaceAfter = "mellomromEtter", releaseModelAfterMin = "frigjorModellEtterMin", backdrop = "bakgrunn", onboardingDone = "innforingFerdig", commandMode = "kommandomodus", pressEnter = "trykkEnter", saveAudio = "lagreLyd", notepad = "notatblokk", polish = "finpuss", learnWords = "laerOrd", fixEnglishWords = "engelskeOrd", appLanguage = "appsprak" }
+  enum CodingKeys: String, CodingKey { case hotkey = "hurtigtast", customKeyCode = "egenTastekode", customModifiers = "egneModifikatorer", customDisplay = "egenVisning", language = "sprak", model = "modell", cleanup = "rydding", voiceCommands = "talekommandoer", removeFillerWords = "fjernFyllord", paragraphs = "avsnitt", detectCalls = "oppdagSamtaler", blockEmoji = "sperrEmoji", stylePersonal = "stilPersonlig", styleWork = "stilJobb", styleEmail = "stilEpost", styleOther = "stilAnnet", sounds = "lyder", volume = "lydstyrke", muteMedia = "dempMedier", microphone = "mikrofon", alwaysShowPill = "visPilleAlltid", pillPlacement = "pilleplass", launchAtLogin = "startVedInnlogging", saveHistory = "lagreHistorikk", spaceAfter = "mellomromEtter", releaseModelAfterMin = "frigjorModellEtterMin", backdrop = "bakgrunn", onboardingDone = "innforingFerdig", commandMode = "kommandomodus", pressEnter = "trykkEnter", saveAudio = "lagreLyd", notepad = "notatblokk", polish = "finpuss", learnWords = "laerOrd", fixEnglishWords = "engelskeOrd", checkUpdates = "sjekkOppdateringer", appLanguage = "appsprak" }
 }
 
 // MARK: - JSON store

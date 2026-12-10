@@ -124,6 +124,7 @@ final class AppModel: ObservableObject {
   @Published var selectedBar: String?
 
   let wordForm = WordForm()
+  let feedbackForm = FeedbackForm()
   let snippetForm = SnippetForm()
   let meter = LevelMeter()
 

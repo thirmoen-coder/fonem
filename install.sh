@@ -7,6 +7,10 @@
 # code at https://github.com/thirmoen-coder/fonem), checks the checksum and the
 # signature, puts it in Applications and opens it. Run it again to update; your
 # dictionary, snippets and history are kept.
+#
+# fonem.app keeps a count of downloads: how many, per day and per country. No IP
+# addresses and nothing about you. To leave a Mac out of the count:
+#   mkdir -p ~/.config/fonem && touch ~/.config/fonem/dont-count
 set -euo pipefail
 
 ADRESSE="${FONEM_ADRESSE:-https://fonem.app/download/app}"
@@ -27,11 +31,16 @@ MACOS="$(sw_vers -productVersion)"
 (( ${MACOS%%.*} >= 15 )) || feil "Fonem needs macOS 15 or later. This Mac has macOS $MACOS." \
   "Update macOS in System Settings → General → Software Update, then paste the line again."
 
+# New install, update, or not to be counted (a build machine, or a Mac that has opted out).
+TYPE="new"
+[[ -d "$MAL/Fonem.app" || -d "$HOME/Applications/Fonem.app" || -d "$HOME/Library/Application Support/Fonem" ]] && TYPE="update"
+[[ -n "${CI:-}" || -n "${FONEM_DONT_COUNT:-}" || -e "$HOME/.config/fonem/dont-count" ]] && TYPE="uncounted"
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 print "▸ Downloading"
-curl -fL --progress-bar -A "FonemInstaller/1" "$ADRESSE" -o "$TMP/Fonem.zip" \
+curl -fL --progress-bar -A "FonemInstaller/2 ($TYPE)" "$ADRESSE" -o "$TMP/Fonem.zip" \
   || feil "The download failed." "Check your internet connection and paste the line again."
 curl -fsSL "$SUM" -o "$TMP/Fonem.zip.sha256" \
   || feil "Could not fetch the checksum." "Check your internet connection and paste the line again."
