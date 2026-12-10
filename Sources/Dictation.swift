@@ -479,7 +479,7 @@ final class Dictation {
       guard let self else { return }
       // The microphone delivers audio in chunks of around 0.1 s. Wait until the chunk with the last
       // syllable has arrived, or the end of the last word gets clipped.
-      Thread.sleep(forTimeInterval: Self.tail)
+      Thread.sleep(forTimeInterval: self.recorder.tail)
       let audio = self.recorder.halt()
       DispatchQueue.main.async {
         // The stop sound plays after the microphone is off, so it does not end up in the recording.
@@ -489,9 +489,6 @@ final class Dictation {
     }
   }
 
-  /// How long the microphone stays on after the key is released.
-  static let tail = 0.15
-
   private func recordingFinished(_ o: Session, _ audio: [Float]) {
     guard session === o, !o.isCancelled else { return }
     o.audio = audio
@@ -499,6 +496,8 @@ final class Dictation {
     // Under half a second is not a dictation.
     if secs < 0.5 {
       returnToIdle()
+      // But if you held the key for longer, the microphone has let you down, and you should know.
+      if let began = o.microphoneReady, let end = o.processingStart, end.timeIntervalSince(began) > 1.2 { showHeardNothing() }
       return
     }
     if audio.count > o.cutIndex {
@@ -530,6 +529,12 @@ final class Dictation {
     }
   }
 
+  private func showHeardNothing() {
+    let name = recorder.microphoneName
+    let text = name.isEmpty ? t("Er mikrofonen dempet, eller er feil mikrofon valgt?") : t("Fonem lyttet på \(name). Er den dempet, eller er feil mikrofon valgt?")
+    showCard(Card(kind: .hint, heading: t("Hørte ingenting"), text: text, button: t("Innstillinger"), handling: "apne-innstillinger", seconds: 6))
+  }
+
   private func finish(_ o: Session, _ focus: FocusInfo, _ hints: [String: Set<Int>] = [:]) {
     guard session === o, !o.isCancelled else { return }
     slowNotice?.cancel()
@@ -547,7 +552,7 @@ final class Dictation {
     if text.isEmpty {
       returnToIdle()
       if o.highestLevel < 0.06 {
-        showCard(Card(kind: .hint, heading: t("Hørte ingenting"), text: t("Er mikrofonen dempet, eller er feil mikrofon valgt?"), button: t("Innstillinger"), handling: "apne-innstillinger", seconds: 5))
+        showHeardNothing()
       }
       return
     }

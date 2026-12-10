@@ -127,7 +127,7 @@ struct InsightsPage: View {
       if n.total == 0 {
         EmptyState(symbol: "chart.bar", heading: t("Ingen tall ennå"), text: t("Hold \(m.hotkey) og dikter noe, så begynner tellingen."))
       } else {
-        GlassEffectContainer(spacing: Metrics.airGap) {
+        GlassGroup(spacing: Metrics.airGap) {
           HStack(spacing: Metrics.airGap) {
             Tile(name: t("Ord diktert"), numbers: Formatting.numbers(n.word), under: "\(Formatting.numbers(n.total)) \(n.total == 1 ? t("diktering") : t("dikteringer"))")
             Tile(name: t("Tid snakket"), numbers: Formatting.duration(n.seconds), under: n.wordsPerMinute > 0 ? t("\(Formatting.numbers(n.wordsPerMinute)) ord i minuttet") : "")

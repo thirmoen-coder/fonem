@@ -4,7 +4,7 @@ import SwiftUI
 //  The shell: sidebar on the left, the page on the right.
 //
 //  NavigationSplitView provides the system's own sidebar and tool-
-//  bar. On macOS 26 both are Liquid Glass floating over
+//  bar. From macOS 26 both are Liquid Glass floating over
 //  the content, and the background continues underneath them.
 // ============================================================
 

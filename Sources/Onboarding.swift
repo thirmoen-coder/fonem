@@ -131,8 +131,7 @@ struct Requirement<Control: View>: View {
     .padding(.vertical, 13)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(
-      ConcentricRectangle(corners: .concentric(minimum: 14), isUniform: true)
-        .fill(warning ? Palette.warning.opacity(0.14) : Color.white.opacity(0.07))
+      ConcentricFill(warning ? Palette.warning.opacity(0.14) : Color.white.opacity(0.07), minimum: 14)
     )
     .padding(.bottom, 10)
   }
@@ -251,7 +250,7 @@ struct ModelStep: View {
       if let s = model {
         ModelRow(m: m, s: s)
           .padding(.horizontal, -3)
-          .background(ConcentricRectangle(corners: .concentric(minimum: 14), isUniform: true).fill(.white.opacity(0.07)))
+          .background(ConcentricFill(.white.opacity(0.07), minimum: 14))
         if s.installed {
           DoneLabel(text: t("Modellen er på plass."))
             .padding(.top, 14)
@@ -280,7 +279,7 @@ struct HotkeyStep: View {
       }
       .padding(.horizontal, 15)
       .padding(.vertical, 13)
-      .background(ConcentricRectangle(corners: .concentric(minimum: 14), isUniform: true).fill(.white.opacity(0.07)))
+      .background(ConcentricFill(.white.opacity(0.07), minimum: 14))
       .padding(.bottom, 10)
 
       ForEach(m.competitors, id: \.self) { name in
@@ -323,7 +322,7 @@ struct TryItStep: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 11)
         .frame(height: 128)
-        .background(ConcentricRectangle(corners: .concentric(minimum: 14), isUniform: true).fill(.white.opacity(0.08)))
+        .background(ConcentricFill(.white.opacity(0.08), minimum: 14))
         .overlay(alignment: .topLeading) {
           if m.testText.isEmpty {
             Text(t("Teksten din dukker opp her …"))

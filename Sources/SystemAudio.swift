@@ -82,6 +82,11 @@ final class SystemAudioRecorder: @unchecked Sendable {
   private var aggregateDevice = AudioObjectID(kAudioObjectUnknown)
   private var proc: AudioDeviceIOProcID?
   private let ko = DispatchQueue(label: "app.fonem.systemlyd", qos: .userInitiated)
+  /// Where changes of device are handled.
+  private let changes = DispatchQueue(label: "app.fonem.systemlyd.bytte", qos: .userInitiated)
+  private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+  private var pending: DispatchWorkItem?
+  private var wantsToRun = false
   private let lock = NSLock()
   private var samples: [Float] = []
   private var converter: AVAudioConverter?
@@ -102,6 +107,61 @@ final class SystemAudioRecorder: @unchecked Sendable {
 
   func start() throws {
     halt()
+    lock.lock()
+    samples.removeAll(keepingCapacity: true)
+    wantsToRun = true
+    lock.unlock()
+    do { try open() } catch {
+      halt()
+      throw error
+    }
+    changes.sync { listen() }
+  }
+
+  /// When AirPods are put in, taken out or start using their microphone, the audio from the Mac changes
+  /// device and format. The tap is then made again, and what is already recorded is kept.
+  private func listen() {
+    unlisten()
+    lock.lock()
+    let tap = processTap
+    lock.unlock()
+    for (object, selector) in [(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice), (tap, kAudioTapPropertyFormat)] where object != kAudioObjectUnknown {
+      var adr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+      let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.changed() }
+      if AudioObjectAddPropertyListenerBlock(object, &adr, changes, block) == noErr { listeners.append((object, adr, block)) }
+    }
+  }
+
+  private func unlisten() {
+    for (object, adr, block) in listeners {
+      var adr = adr
+      AudioObjectRemovePropertyListenerBlock(object, &adr, changes, block)
+    }
+    listeners = []
+  }
+
+  /// On `changes`. Several messages come at once; the last one counts.
+  private func changed() {
+    pending?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.lock.lock()
+      let run = self.wantsToRun
+      self.lock.unlock()
+      guard run else { return }
+      self.unlisten()
+      self.close()
+      do { try self.open() } catch { log("The audio from the Mac could not be started again: \(error.localizedDescription)") }
+      self.lock.lock()
+      let stopped = !self.wantsToRun
+      self.lock.unlock()
+      if stopped { self.close() } else { self.listen() }
+    }
+    pending = work
+    changes.asyncAfter(deadline: .now() + 0.6, execute: work)
+  }
+
+  private func open() throws {
     // Everything the Mac plays, except Fonem's own sounds.
     let own = AudioProcesses.audioObject(forPID: getpid())
     let b = CATapDescription(stereoGlobalTapButExcludeProcesses: own.map { [$0] } ?? [])
@@ -144,7 +204,6 @@ final class SystemAudioRecorder: @unchecked Sendable {
     }
 
     lock.lock()
-    samples.removeAll(keepingCapacity: true)
     converter = k
     monoInput = mono
     channelCount = Int(format.mChannelsPerFrame)
@@ -168,6 +227,17 @@ final class SystemAudioRecorder: @unchecked Sendable {
   }
 
   func halt() {
+    lock.lock()
+    wantsToRun = false
+    lock.unlock()
+    changes.sync {
+      pending?.cancel()
+      unlisten()
+      close()
+    }
+  }
+
+  private func close() {
     lock.lock()
     let t = processTap, s = aggregateDevice, p = proc
     processTap = AudioObjectID(kAudioObjectUnknown)

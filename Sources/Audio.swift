@@ -4,8 +4,8 @@ import Foundation
 
 // ============================================================
 //  Recording from the microphone, straight to 16 kHz mono — what the speech engine
-//  wants. A new audio engine is created for each recording, so switching
-//  microphones between two dictations never leaves an old setup behind.
+//  wants. The microphone itself is in Microphone.swift. Here it is watched while it
+//  records, and another one steps in if it does not deliver.
 // ============================================================
 
 struct AudioDevice: Codable, Equatable {
@@ -90,6 +90,50 @@ enum AudioDevices {
     return AudioObjectGetPropertyDataSize(id, &adr, 0, nil, &size) == noErr && size > 0
   }
 
+  static func describe(_ id: AudioDeviceID) -> (uid: String, name: String)? {
+    guard hasInput(id), let uid = text(id, kAudioDevicePropertyDeviceUID) else { return nil }
+    return (uid, text(id, kAudioObjectPropertyName) ?? uid)
+  }
+
+  /// Wireless: needs a second or two before the first sound comes.
+  static func isSlow(_ id: AudioDeviceID) -> Bool {
+    let transport = numbers(id, kAudioDevicePropertyTransportType)
+    return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE || isPhone(id)
+  }
+
+  static func isPhone(_ id: AudioDeviceID) -> Bool {
+    let transport = numbers(id, kAudioDevicePropertyTransportType)
+    return transport == kAudioDeviceTransportTypeContinuityCaptureWired || transport == kAudioDeviceTransportTypeContinuityCaptureWireless
+  }
+
+  static func isVirtual(_ id: AudioDeviceID) -> Bool {
+    let transport = numbers(id, kAudioDevicePropertyTransportType)
+    return transport == kAudioDeviceTransportTypeVirtual || transport == kAudioDeviceTransportTypeAggregate || transport == kAudioDeviceTransportTypeAutoAggregate
+  }
+
+  static func inputStreams(_ id: AudioDeviceID) -> [AudioObjectID] {
+    var adr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(id, &adr, 0, nil, &size) == noErr, size > 0 else { return [] }
+    var all = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(id, &adr, 0, nil, &size, &all) == noErr else { return [] }
+    return all
+  }
+
+  /// How many samples per second the device delivers. The stream knows best; the device may be in the middle of a switch.
+  static func inputRate(_ id: AudioDeviceID) -> Double {
+    if let stream = inputStreams(id).first {
+      var format = AudioStreamBasicDescription()
+      var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+      var adr = AudioObjectPropertyAddress(mSelector: kAudioStreamPropertyVirtualFormat, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+      if AudioObjectGetPropertyData(stream, &adr, 0, nil, &size, &format) == noErr, format.mSampleRate > 0 { return format.mSampleRate }
+    }
+    var rate: Double = 0
+    var size = UInt32(MemoryLayout<Double>.size)
+    var adr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    return AudioObjectGetPropertyData(id, &adr, 0, nil, &size, &rate) == noErr ? rate : 0
+  }
+
   private static func text(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> String? {
     var adr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     var cf: Unmanaged<CFString>?
@@ -120,9 +164,12 @@ enum RecordingError: Error, LocalizedError {
 }
 
 final class Recorder: @unchecked Sendable {
-  private var engine: AVAudioEngine?
-  private var converter: AVAudioConverter?
-  private var changeObserver: NSObjectProtocol?
+  private var streams: [String: MicStream] = [:]
+  private var mixer = MicMixer()
+  private var watch: DispatchSourceTimer?
+  private let watchQueue = DispatchQueue(label: "app.fonem.mikrofon.vakt", qos: .userInitiated)
+  /// Which recording this is, so something late from the previous one is never mixed in.
+  private var round = 0
   private let lock = NSLock()
   private var samples: [Float] = []
   private var level: Float = 0
@@ -130,6 +177,16 @@ final class Recorder: @unchecked Sendable {
   private let out = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(SpeechEngine.rate), channels: 1, interleaved: false)!
 
   var recording: Bool { lock.lock(); defer { lock.unlock() }; return active }
+
+  /// In a meeting you may have muted the microphone yourself. Then no other is to take over.
+  var replaceSilent = true
+
+  /// The microphone the audio comes from right now, or came from last.
+  var microphoneName: String { lock.lock(); defer { lock.unlock() }; return currentName }
+  private var currentName = ""
+
+  /// How long to wait for the last syllable after the key is released.
+  var tail: Double { lock.lock(); defer { lock.unlock() }; return mixer.isFeedingSlow ? 0.4 : 0.15 }
 
   /// For tests: audio (16 kHz) played into the recorder in real time instead of the microphone.
   /// It is delivered in 48 kHz buffers and goes through the same conversion and level metering as microphone audio.
@@ -173,93 +230,137 @@ final class Recorder: @unchecked Sendable {
       try startTestAudio(audio)
       return
     }
-    // Find the microphone before touching the audio engine. If the Mac has no input (a Mac mini without a microphone),
-    // AVAudioEngine can still report a format that looks valid, and then throw an
-    // Objective-C exception on startup that stops the whole app. The selected microphone is used when
-    // it exists, otherwise the system's.
-    let selected = deviceUID.isEmpty ? nil : AudioDevices.id(forUID: deviceUID).flatMap { AudioDevices.hasInput($0) ? $0 : nil }
-    if !deviceUID.isEmpty, selected == nil { log("The selected microphone is not connected — using the system's") }
-    guard let deviceID = selected ?? AudioDevices.defaultInputID() else { throw RecordingError.noMicrophone }
-
-    let m = AVAudioEngine()
-    let input = m.inputNode
-
-    if let unit = input.audioUnit {
-      var d = deviceID
-      let status = AudioUnitSetProperty(
-        unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &d, UInt32(MemoryLayout<AudioDeviceID>.size))
-      if status != noErr { log("Could not select microphone (\(status)) — using the system's") }
-    }
-
-    let format = input.outputFormat(forBus: 0)
-    let hardwareFormat = input.inputFormat(forBus: 0)
-    let engineTime = Date().timeIntervalSince(t0)
-    guard format.sampleRate > 0, format.channelCount > 0, hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0 else {
-      throw RecordingError.noMicrophone
-    }
+    guard let device = MicChoice.wanted(deviceUID), let main = MicStream(device) else { throw RecordingError.noMicrophone }
+    if !deviceUID.isEmpty, main.uid != deviceUID { log("The selected microphone is not available — using another") }
+    // AirPods and the like need a second or two to wake up. Until then the Mac's own microphone records, so no words are lost.
+    let cover = main.isSlow ? MicChoice.cover(for: main.uid, quick: true).flatMap(MicStream.init) : nil
 
     lock.lock()
+    round += 1
+    let now = round
     samples.removeAll(keepingCapacity: true)
     samples.reserveCapacity(SpeechEngine.rate * 60)
     level = 0
-    converter = nil
+    mixer = MicMixer()
+    mixer.replaceSilent = replaceSilent
+    currentName = main.name
+    active = true
+    startup.engine = Date().timeIntervalSince(t0)
+    use(main, wanted: true)
+    if let cover { use(cover, wanted: false) }
     lock.unlock()
 
-    // Without a fixed format the audio engine picks the device's format itself. A fixed format that does not match
-    // the hardware (AirPods and USB microphones often switch format as recording starts) makes
-    // AVAudioEngine throw an Objective-C exception that stops the whole app. The converter is created
-    // in receive based on the buffers that actually arrive.
-    // The audio engine can throw Objective-C exceptions (no microphone, a format it does not accept).
-    // FonemCatch turns them into an ordinary error, so the app shows a message instead of stopping.
-    var startError: Error?
-    if let exception = FonemCatch({
-      input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-        self?.receive(buffer)
+    if let cover {
+      main.startInBackground()
+      do { try cover.start() } catch { log("The covering microphone did not start: \(error.localizedDescription)") }
+    } else {
+      do { try main.start(timeout: main.isSlow ? 8 : 4) } catch {
+        // The chosen one does not start. Better another microphone than none.
+        guard let d = MicChoice.cover(for: main.uid, quick: false), let other = MicStream(d) else {
+          halt()
+          throw error
+        }
+        log("The microphone did not start — using another: \(error.localizedDescription)")
+        lock.lock()
+        use(other, wanted: false)
+        lock.unlock()
+        do { try other.start(timeout: 8) } catch {
+          halt()
+          throw error
+        }
       }
-      m.prepare()
-      do { try m.start() } catch { startError = error }
-    }) {
-      log("The audio engine threw an exception on startup: \(exception)")
-      _ = FonemCatch { input.removeTap(onBus: 0); m.stop() }
-      throw RecordingError.noMicrophone
     }
-    if let startError {
-      _ = FonemCatch { input.removeTap(onBus: 0) }
-      throw RecordingError.startFailed(startError.localizedDescription)
-    }
-    // If the audio device changes during recording, the engine stops. Start it again so recording continues.
-    let watcher = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: m, queue: nil) { [weak m] _ in
-      guard let m, !m.isRunning else { return }
-      if let exception = FonemCatch({
-        do { try m.start() } catch { log("Could not restart recording after device change: \(error.localizedDescription)") }
-      }) { log("The audio engine threw an exception after device change: \(exception)") }
-    }
+
+    let timer = DispatchSource.makeTimerSource(queue: watchQueue)
+    timer.schedule(deadline: .now() + 0.1, repeating: .milliseconds(100), leeway: .milliseconds(20))
+    timer.setEventHandler { [weak self] in self?.check(now) }
     lock.lock()
-    changeObserver = watcher
-    engine = m
-    active = true
-    startup.engine = engineTime
+    watch = timer
     startup.started = Date().timeIntervalSince(t0)
     lock.unlock()
+    timer.resume()
+  }
+
+  /// With the lock held: listens to one more microphone.
+  private func use(_ s: MicStream, wanted: Bool) {
+    streams[s.uid] = s
+    mixer.add(s.uid, wanted: wanted, isSlow: s.isSlow, now: Self.now)
+    listen(to: s)
+  }
+
+  private func listen(to s: MicStream) {
+    s.onAudio = { [weak self] s, audio in
+      guard let self else { return }
+      self.lock.lock()
+      if self.active, self.streams[s.uid] === s { self.apply(self.mixer.deliver(s.uid, audio, now: Self.now)) }
+      self.lock.unlock()
+    }
+  }
+
+  private static var now: Double { ProcessInfo.processInfo.systemUptime }
+
+  /// Several times a second: does audio still come? If not, the microphone is started again, or another takes over.
+  private func check(_ number: Int) {
+    lock.lock()
+    guard active, round == number else {
+      lock.unlock()
+      return
+    }
+    let (actions, output) = mixer.check(now: Self.now)
+    apply(output)
+    let wanted = mixer.wanted
+    lock.unlock()
+
+    for action in actions {
+      switch action {
+      case .restart(let uid):
+        log("No audio from the microphone — starting it again")
+        // A device that comes back after having been away gets a new number, so it is looked up again.
+        guard let d = AudioDevices.id(forUID: uid), let fresh = MicStream(d) else { continue }
+        lock.lock()
+        let old = streams[uid]
+        let current = active && round == number && old != nil
+        if current {
+          streams[uid] = fresh
+          listen(to: fresh)
+        }
+        lock.unlock()
+        guard current else { continue }
+        old?.stop()
+        fresh.startInBackground()
+      case .startCover:
+        guard let d = MicChoice.cover(for: wanted, quick: false), let s = MicStream(d) else { continue }
+        log("The microphone gives no audio — another steps in")
+        lock.lock()
+        let current = active && round == number && streams[s.uid] == nil
+        if current { use(s, wanted: false) }
+        lock.unlock()
+        if current { s.startInBackground() }
+      case .stop(let uid):
+        lock.lock()
+        let s = round == number ? streams.removeValue(forKey: uid) : nil
+        lock.unlock()
+        s?.stop()
+      }
+    }
   }
 
   /// Stops and returns the whole recording.
   @discardableResult
   func halt() -> [Float] {
     lock.lock()
-    let m = engine
+    if active, testSource == nil { apply(mixer.finish(now: Self.now)) }
+    let all = Array(streams.values)
     let t = testSource
-    let watcher = changeObserver
-    engine = nil
+    let w = watch
+    streams = [:]
     testSource = nil
-    changeObserver = nil
+    watch = nil
     active = false
     lock.unlock()
     t?.cancel()
-    if let watcher { NotificationCenter.default.removeObserver(watcher) }
-    if let m {
-      if let exception = FonemCatch({ m.inputNode.removeTap(onBus: 0); m.stop() }) { log("The audio engine threw an exception on stop: \(exception)") }
-    }
+    w?.cancel()
+    for s in all { s.stop() }
     lock.lock(); defer { lock.unlock() }
     level = 0
     return samples
@@ -295,7 +396,7 @@ final class Recorder: @unchecked Sendable {
     samples.removeAll(keepingCapacity: true)
     samples.reserveCapacity(SpeechEngine.rate * 60)
     level = 0
-    converter = down
+    mixer = MicMixer()
     active = true
     lock.unlock()
 
@@ -308,11 +409,13 @@ final class Recorder: @unchecked Sendable {
       _ = fullBuffer  // keeps the audio alive as long as the clock runs
       let expectedSamples = Int(Date().timeIntervalSince(started) * rate48)
       while delivered + blockSize <= expectedSamples {
-        guard let b = AVAudioPCMBuffer(pcmFormat: input, frameCapacity: AVAudioFrameCount(blockSize)), let k = b.floatChannelData?[0] else { return }
-        b.frameLength = AVAudioFrameCount(blockSize)
-        for i in 0..<blockSize { k[i] = delivered + i < total48 ? alt[delivered + i] : 0 }
+        let block = (0..<blockSize).map { delivered + $0 < total48 ? alt[delivered + $0] : 0 }
         delivered += blockSize
-        self?.receive(b)
+        guard let self else { return }
+        let samples = Resampler.convert(block, down)
+        self.lock.lock()
+        if self.active { self.apply(MicMixer.Output(audio: samples)) }
+        self.lock.unlock()
       }
     }
     lock.lock()
@@ -321,53 +424,19 @@ final class Recorder: @unchecked Sendable {
     clockFormatter.resume()
   }
 
-  // Called on the audio thread.
-  private func receive(_ buffer: AVAudioPCMBuffer) {
-    guard buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return }
-    lock.lock()
-    var k = converter
-    lock.unlock()
-    // First buffer, or the device has changed format: create a matching converter.
-    if k == nil || k?.inputFormat != buffer.format {
-      guard let new = AVAudioConverter(from: buffer.format, to: out) else { return }
-      lock.lock()
-      converter = new
-      lock.unlock()
-      k = new
-    }
-    guard let k else { return }
-
-    let ratio = out.sampleRate / buffer.format.sampleRate
-    let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
-    guard let outBuffer = AVAudioPCMBuffer(pcmFormat: out, frameCapacity: capacity) else { return }
-
-    var delivered = false
-    var failure: NSError?
-    let status = k.convert(to: outBuffer, error: &failure) { _, outStatus in
-      if delivered {
-        outStatus.pointee = .noDataNow
-        return nil
-      }
-      delivered = true
-      outStatus.pointee = .haveData
-      return buffer
-    }
-    guard status != .error, outBuffer.frameLength > 0, let channel = outBuffer.floatChannelData?[0] else { return }
-
-    let n = Int(outBuffer.frameLength)
-    var sum: Float = 0
-    for i in 0..<n { sum += channel[i] * channel[i] }
-    let rms = (sum / Float(n)).squareRoot()
+  /// With the lock held: adds to the recording, and measures the level for the waves.
+  private func apply(_ new: MicMixer.Output) {
+    if new.drop > 0 { samples.removeLast(min(new.drop, samples.count)) }
+    if let s = mixer.feeding.flatMap({ streams[$0] }) { currentName = s.name }
+    guard !new.audio.isEmpty else { return }
+    let rms = AudioLevel.rms(new.audio[...])
     // Decibels → 0–1. −50 dB is silent, −12 dB is loud speech.
     let db = 20 * log10(max(rms, 0.000_01))
     let normalized = max(0, min(1, (db + 50) / 38))
-
-    lock.lock()
     if startup.firstAudio == nil { startup.firstAudio = Date().timeIntervalSince(startTime) }
-    samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: n))
+    samples.append(contentsOf: new.audio)
     // Fast up, slower down — the waves look alive without flickering.
     level = normalized > level ? normalized : level * 0.82 + normalized * 0.18
-    lock.unlock()
   }
 }
 

@@ -165,20 +165,15 @@ enum Polish {
     return out
   }
 
-  /// The macOS spell checker: is this a word in Bokmål, Nynorsk or English?
-  /// Names are also tried with a capital initial. Words in Fonem's own dictionary are always valid.
+  /// The macOS spell checker: is this a word in Bokmål, Nynorsk, English or the language you dictate in?
+  /// Names are also tried with a capital initial. Words in Fonem's own dictionary are always valid,
+  /// and so is everything when the Mac has no word list to check against.
   static func isValidWord(_ word: String) -> Bool {
     if ownWords.contains(word.lowercased()) { return true }
-    let spellChecker = NSSpellChecker.shared
-    let former = [word, word.prefix(1).uppercased() + word.dropFirst()]
-    for language in ["nb", "nn", "en"] {
-      for form in former {
-        if spellChecker.checkSpelling(of: form, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound {
-          return true
-        }
-      }
-    }
-    return false
+    let languages = SpellCheck.languages(spoken: Store.settings.value.language)
+    if languages.isEmpty { return true }
+    let forms = [word, word.prefix(1).uppercased() + word.dropFirst()]
+    return languages.contains { language in forms.contains { SpellCheck.accepts($0, language) } }
   }
 
   private static var ownWords: Set<String> {

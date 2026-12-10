@@ -283,6 +283,7 @@ final class MeetingRecorder: @unchecked Sendable {
     ko.async { [weak self] in
       guard let self else { return }
       do {
+        self.microphone.replaceSilent = false
         try self.microphone.start(deviceUID: i.microphone)
       } catch {
         self.discard(note.id)
@@ -511,7 +512,7 @@ final class MeetingRecorder: @unchecked Sendable {
       guard let self else { return }
       self.clockFormatter?.cancel()
       self.clockFormatter = nil
-      Thread.sleep(forTimeInterval: Dictation.tail)
+      Thread.sleep(forTimeInterval: self.microphone.tail)
       self.append(self.me, self.microphone.halt(), note: id)
       let s = self.system.drain()
       if s.contains(where: { $0 != 0 }) {

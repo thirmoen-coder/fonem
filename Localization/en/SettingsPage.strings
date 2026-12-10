@@ -81,7 +81,7 @@
 "{1} prosent" = "{1} percent";
 "Hører deg" = "I hear you";
 "Si noe …" = "Speak…";
-"Bluetooth-mikrofoner gir dårligere lyd og bruker et sekund på å våkne. Den innebygde gir best treff." = "Bluetooth microphones give poorer sound and take a second to wake up. The built-in one is the most accurate.";
+"Trådløse mikrofoner bruker et sekund eller to på å våkne. Macens egen mikrofon tar opp imens, så du mister ingen ord." = "Wireless microphones take a second or two to wake up. The Mac’s own microphone records in the meantime, so you lose no words.";
 "Den innebygde mikrofonen gir som regel best treff." = "The built-in microphone is usually the most accurate.";
 "Lyder" = "Sounds";
 "Lydeffekter" = "Sound effects";
@@ -159,7 +159,9 @@
 
 /* Om */
 "Diktering som skjer på Macen din. Hold en tast, snakk, slipp, og teksten står der markøren er." = "Dictation that happens on your Mac. Hold a key, speak, release, and the text appears where the cursor is.";
-"Fonem er bygd på **NB-Whisper** fra Nasjonalbiblioteket, **Whisper** fra OpenAI og **whisper.cpp** for talegjenkjenning, **Silero VAD** for å finne tale i lyden, og språkmodellen i **macOS** for rydding. Glasset i vinduet og i pillen er **Liquid Glass**, tegnet av macOS selv." = "Fonem is built on **NB-Whisper** from the National Library of Norway, **Whisper** from OpenAI, and **whisper.cpp** for speech recognition, **Silero VAD** for finding speech in the audio, and the language model in **macOS** for cleanup. The glass in the window and in the pill is **Liquid Glass**, drawn by macOS itself.";
+"Fonem er bygd på **NB-Whisper** fra Nasjonalbiblioteket, **Whisper** fra OpenAI og **whisper.cpp** for talegjenkjenning, **Silero VAD** for å finne tale i lyden, og språkmodellen i **macOS** for rydding. Glasset i vinduet og i pillen tegnes av macOS selv." = "Fonem is built on **NB-Whisper** from the National Library of Norway, **Whisper** from OpenAI, and **whisper.cpp** for speech recognition, **Silero VAD** for finding speech in the audio, and the language model in **macOS** for cleanup. The glass in the window and in the pill is drawn by macOS itself.";
+"Smart rydding krever macOS 26" = "Smart cleanup needs macOS 26";
+"Fonem rydder med Lett på denne Macen." = "Fonem uses Light cleanup on this Mac.";
 "Tillatelser" = "Permissions";
 "For å ta opp det du sier." = "To record what you say.";
 "For å høre hurtigtasten og lime inn teksten der du skriver." = "To detect the shortcut and paste the text where you’re typing.";

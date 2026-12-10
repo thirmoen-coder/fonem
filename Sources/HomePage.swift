@@ -46,7 +46,7 @@ struct HomePage: View {
 
       HomeBanners(m: m)
 
-      GlassEffectContainer(spacing: Metrics.airGap) {
+      GlassGroup(spacing: Metrics.airGap) {
         HStack(spacing: Metrics.airGap) {
           let n = m.numbers
           Tile(
@@ -91,7 +91,7 @@ struct HomePage: View {
           HStack {
             Spacer()
             Button(t("Vis flere")) { m.visibleCount += 60 }
-              .buttonStyle(.glass)
+              .glassButton()
               .buttonBorderShape(.capsule)
               .controlSize(.large)
             Spacer()
@@ -222,7 +222,7 @@ struct HistoryEntryView: View {
           .padding(.horizontal, 11)
           .padding(.vertical, 9)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background(ConcentricRectangle(corners: .concentric(minimum: 9), isUniform: true).fill(.white.opacity(0.07)))
+          .background(ConcentricFill(.white.opacity(0.07), minimum: 9))
         }
         Text(meta)
           .font(.system(size: 11.5))
@@ -248,8 +248,7 @@ struct HistoryEntryView: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 11)
     .background(
-      ConcentricRectangle(corners: .concentric(minimum: 10), isUniform: true)
-        .fill(.white.opacity(hoverState.over ? 0.06 : 0))
+      ConcentricFill(.white.opacity(hoverState.over ? 0.06 : 0), minimum: 10)
     )
     .padding(6)
     .contentShape(Rectangle())

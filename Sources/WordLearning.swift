@@ -98,11 +98,11 @@ enum WordLearning {
   }
 
   /// Is the word (with this mishearing) already in the dictionary?
-  static func isKnown(_ r: Correction, i dictionary: [DictionaryEntry]) -> Bool {
+  static func isKnown(_ r: Correction, i dictionary: [DictionaryEntry], validator: (String) -> Bool = Polish.isValidWord) -> Bool {
     guard let o = dictionary.first(where: { $0.word.lowercased() == r.correct.lowercased() }) else { return false }
     if o.word != r.correct { return false }
     let variants = o.replaces.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-    return variants.contains(r.heard.lowercased()) || !alsoReplaces(r)
+    return variants.contains(r.heard.lowercased()) || !alsoReplaces(r, validator: validator)
   }
 
   @discardableResult

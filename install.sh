@@ -24,7 +24,7 @@ print "Installing Fonem"
 
 [[ "$(uname -m)" == "arm64" ]] || feil "Fonem needs a Mac with Apple Silicon (M1 or later)."
 MACOS="$(sw_vers -productVersion)"
-(( ${MACOS%%.*} >= 26 )) || feil "Fonem needs macOS 26 or later. This Mac has macOS $MACOS." \
+(( ${MACOS%%.*} >= 15 )) || feil "Fonem needs macOS 15 or later. This Mac has macOS $MACOS." \
   "Update macOS in System Settings → General → Software Update, then paste the line again."
 
 TMP="$(mktemp -d)"

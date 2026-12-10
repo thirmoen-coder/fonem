@@ -95,7 +95,8 @@ final class SoundEffects {
 // ============================================================
 
 enum SystemAudio {
-  private static var mutedByUs = false
+  /// The device the app muted. Headphones may have been put in or taken out since then.
+  private static var muted: AudioDeviceID?
 
   private static func output() -> AudioDeviceID? {
     var id = AudioDeviceID(0)
@@ -126,15 +127,15 @@ enum SystemAudio {
 
   /// Mutes the output if it is not already muted.
   static func mute() {
-    guard !mutedByUs, let id = output(), isMuted(id) == false else { return }
+    guard muted == nil, let id = output(), isMuted(id) == false else { return }
     setMuted(id, true)
-    mutedByUs = true
+    muted = id
   }
 
   /// Turns the sound back on — only if it was the app that muted it.
   static func restore() {
-    guard mutedByUs else { return }
-    mutedByUs = false
-    if let id = output() { setMuted(id, false) }
+    guard let id = muted else { return }
+    muted = nil
+    setMuted(id, false)
   }
 }

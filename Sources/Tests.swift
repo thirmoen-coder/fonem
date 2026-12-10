@@ -277,6 +277,25 @@ enum Tests {
       }
       dispatchMain()
     }
+    if arg.contains("--test-mikrofon") {
+      var failure = 0
+      MicrophoneTests.run { name, actual, expected in
+        if actual != expected { failure += 1 }
+        print(actual == expected ? "✓ \(name)" : "✗ \(name)\n     expected: \(expected)\n     got:      \(actual)")
+      }
+      exit(failure == 0 ? 0 : 1)
+    }
+    if arg.contains("--test-lydenheter") {
+      exit(MicrophoneTests.devices() ? 0 : 1)
+    }
+    if arg.contains("--test-airpods") {
+      MicrophoneTests.wireless()
+      exit(0)
+    }
+    if arg.contains("--test-gammel-lyd") {
+      MicrophoneTests.oldEngine()
+      exit(0)
+    }
     if arg.contains("--test-logikk") {
       Task.detached {
         let ok = await testLogic()
@@ -658,6 +677,9 @@ enum Tests {
         print("✗ \(name)\n     expected: \(expected.debugDescription)\n     got:      \(actual.debugDescription)")
       }
     }
+
+    print("Microphone")
+    MicrophoneTests.run(check)
 
     // --- Hotkey ---
     print("Hotkey")
@@ -1107,7 +1129,12 @@ enum Tests {
     WordLearning.append(.init(heard: "Hansen", correct: "Hanssen"), i: &learned, replace: false)
     WordLearning.append(.init(heard: "klavio", correct: "Klaviyo"), i: &learned, replace: true)
     check("dictionary: known words are extended, new ones go first, nothing is duplicated", learned.map { $0.word + "=" + $0.replaces }.joined(separator: " · "), "Hanssen= · Klaviyo=klavijo, klavio")
-    check("a known correction is not suggested again", "\(WordLearning.isKnown(.init(heard: "klavio", correct: "Klaviyo"), i: learned)) \(WordLearning.isKnown(.init(heard: "klavvio", correct: "Klaviyo"), i: learned))", "true false")
+    check("a known correction is not suggested again", "\(WordLearning.isKnown(.init(heard: "klavio", correct: "Klaviyo"), i: learned)) \(WordLearning.isKnown(.init(heard: "klavvio", correct: "Klaviyo"), i: learned, validator: { _ in false }))", "true false")
+    func lists(_ installed: [String]) -> (String) -> Bool { { installed.contains($0) } }
+    check("spelling: a language without a word list is left out", SpellCheck.languages(spoken: "no", hasList: lists(["nb", "en"])).joined(separator: " "), "nb en")
+    check("spelling: English on a Mac without Norwegian", SpellCheck.languages(spoken: "en", hasList: lists(["en"])).joined(separator: " "), "en")
+    check("spelling: the language you dictate in counts too", SpellCheck.languages(spoken: "es", hasList: lists(["nb", "nn", "en", "es"])).joined(separator: " "), "nb nn en es")
+    check("spelling: no list for your language means every word is real", SpellCheck.languages(spoken: "ja", hasList: lists(["nb", "en"])).joined(separator: " ") + "|" + SpellCheck.languages(spoken: "no", hasList: lists(["en"])).joined(separator: " "), "|")
 
     // --- Key points from meetings ---
     print("\nKey points from meetings")

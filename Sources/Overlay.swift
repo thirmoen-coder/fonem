@@ -162,12 +162,7 @@ struct Pill: View {
   /// Clear glass: what lies behind the pill shows through and bends at the edge. The dark
   /// dimming lets the white waves be read even over a white document. The edge,
   /// the sheen and the shadow are drawn by the system itself. When idle the pill can be clicked, and then
-  /// the glass responds to the pointer.
-  private var glass: Glass {
-    let g = Glass.clear.tint(.black.opacity(0.58))
-    return m.phase == .idle ? g.interactive() : g
-  }
-
+  /// the glass responds to the pointer. (On macOS 15 it is frosted glass: see OlderMacOS.swift.)
   var body: some View {
     let s = m.pill
     // On a side edge everything inside stands upright too: the waves run downward, the buttons sit above and below.
@@ -209,7 +204,7 @@ struct Pill: View {
       }
     }
     .frame(width: s.width, height: s.height)
-    .glassEffect(glass, in: Capsule())
+    .glass(.clear, tint: .black.opacity(0.58), interactive: m.phase == .idle, floating: true, in: Capsule())
     .contentShape(Capsule().inset(by: -6))
     .onTapGesture { if m.phase == .idle, !m.isDragged { m.onPillClick() } }
     .opacity(m.pillVisible ? 1 : 0)
@@ -303,7 +298,7 @@ struct CardView: View {
     // Cards have text to be read: regular glass, which frosts what lies behind.
     // The radius is the button's capsule (13) plus the inset (11), so the corners are concentric;
     // a card with one line thus becomes a capsule itself.
-    .glassEffect(.regular.tint(.black.opacity(0.36)), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    .glass(.regular, tint: .black.opacity(0.36), floating: true, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     .background(GeometryReader { g in Color.clear.preference(key: CardSize.self, value: g.size) })
   }
 }
@@ -323,7 +318,7 @@ struct PillSurface: View {
         .foregroundStyle(.white.opacity(0.94))
         .padding(.horizontal, 12)
         .frame(height: 26)
-        .glassEffect(.regular.tint(.black.opacity(0.36)), in: Capsule())
+        .glass(.regular, tint: .black.opacity(0.36), floating: true, in: Capsule())
         .transition(.scale(scale: 0.94, anchor: anchor).combined(with: .opacity))
     }
   }
@@ -332,7 +327,7 @@ struct PillSurface: View {
     // One container: the glass surfaces are drawn together, and flow into each other as a card
     // or the hint grows out of the pill.
     // The pill sits at the edge it is set to, and cards and hints grow out from it, inward on the screen.
-    GlassEffectContainer(spacing: 6) {
+    GlassGroup(spacing: 6) {
       switch m.placement {
       case .left, .right:
         // On a side edge: the upright pill hugs the edge, the message sits beside it, centred on it.

@@ -9,7 +9,8 @@ Website: https://fonem.app
 ## Requirements
 
 - A Mac with Apple Silicon (M1 or later)
-- macOS 26 (Tahoe) or later
+- macOS 15 (Sequoia) or later. Smart cleanup needs macOS 26, where Apple's
+  on-device language model arrived
 - About 1 GB of free space for the speech model
 - Xcode Command Line Tools (the full Xcode app is not needed)
 
@@ -76,8 +77,7 @@ Because you build the app on your own Mac, macOS opens it without the
   say 26 or higher. `build.sh` picks a newer set of tools by itself when one is
   installed next to an old Xcode, and with Xcode you can also update it in the
   App Store.
-- **Fonem needs macOS 26**: update macOS first. Fonem uses the on-device
-  language model and Liquid Glass, which arrived in macOS 26.
+- **Fonem needs macOS 15**: update macOS first.
 
 ### Updating
 

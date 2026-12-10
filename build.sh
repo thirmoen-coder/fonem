@@ -34,9 +34,11 @@ cd "${0:A:h}"
 
 NAME="Fonem"
 BUNDLE_ID="app.fonem.Fonem"
-VERSION="1.0.6"
+VERSION="1.1"
 BUILD_NUMBER="$(date +%Y%m%d%H%M)"
-MIN_MACOS="26.0"
+MIN_MACOS="15.0"
+# Built with the tools from macOS 26 or later, which know Liquid Glass and the language model in macOS.
+MIN_SDK="26.0"
 OUT="build"
 APP="$OUT/$NAME.app"
 TARGET="${1:-all}"
@@ -58,10 +60,10 @@ fi
 SDK_VERSION="$(xcrun --show-sdk-version 2>/dev/null || echo 0)"
 # The selected tools may be an old Xcode or old Command Line Tools while a newer
 # set is installed next to them. Use the first one that has a new enough SDK.
-if (( ${SDK_VERSION%%.*} < ${MIN_MACOS%%.*} )); then
+if (( ${SDK_VERSION%%.*} < ${MIN_SDK%%.*} )); then
   for CANDIDATE in /Library/Developer/CommandLineTools /Applications/Xcode*.app/Contents/Developer(N); do
     V="$(DEVELOPER_DIR="$CANDIDATE" xcrun --show-sdk-version 2>/dev/null || echo 0)"
-    if (( ${V%%.*} >= ${MIN_MACOS%%.*} )); then
+    if (( ${V%%.*} >= ${MIN_SDK%%.*} )); then
       export DEVELOPER_DIR="$CANDIDATE"
       echo "▸ Using the build tools in $CANDIDATE (macOS SDK $V)"
       SDK_VERSION="$V"
@@ -69,8 +71,8 @@ if (( ${SDK_VERSION%%.*} < ${MIN_MACOS%%.*} )); then
     fi
   done
 fi
-if (( ${SDK_VERSION%%.*} < ${MIN_MACOS%%.*} )); then
-  echo "✗ Your Command Line Tools are too old (macOS SDK $SDK_VERSION, Fonem needs ${MIN_MACOS%%.*} or later)." >&2
+if (( ${SDK_VERSION%%.*} < ${MIN_SDK%%.*} )); then
+  echo "✗ Your Command Line Tools are too old (macOS SDK $SDK_VERSION, Fonem needs ${MIN_SDK%%.*} or later)." >&2
   echo "  Update them in System Settings → General → Software Update, or reinstall them:" >&2
   echo "    sudo rm -rf /Library/Developer/CommandLineTools" >&2
   echo "    xcode-select --install" >&2

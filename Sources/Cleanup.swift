@@ -593,12 +593,14 @@ enum Cleanup {
 enum LanguageModel {
 
   static var isAvailable: Bool {
+    guard #available(macOS 26.0, *) else { return false }
     if case .available = SystemLanguageModel.default.availability { return true }
     return false
   }
 
   /// Why it cannot be used, if so, for the settings.
   static var status: String {
+    guard #available(macOS 26.0, *) else { return t("krever macOS 26") }
     switch SystemLanguageModel.default.availability {
     case .available: return t("klar")
     case .unavailable(let reason):
@@ -610,6 +612,16 @@ enum LanguageModel {
       }
     @unknown default: return t("ikke tilgjengelig")
     }
+  }
+
+  /// One question to the model. nil on a macOS that does not have it.
+  private static func ask(_ question: String, instructions: String, maxTokens: Int) async throws -> String? {
+    guard #available(macOS 26.0, *) else { return nil }
+    let session = LanguageModelSession(instructions: instructions)
+    var options = GenerationOptions(maximumResponseTokens: maxTokens)
+    // Called «samplingMode» in the tools from macOS 27. This name works in both.
+    options.sampling = .greedy
+    return try await session.respond(to: question, options: options).content
   }
 
   private static let norwegianInstructions = """
@@ -706,11 +718,8 @@ enum LanguageModel {
 
     let response: String? = await withTimeout(seconds: deadline) {
       do {
-        let session = LanguageModelSession(instructions: english ? englishInstructions : norwegianInstructions)
         let marker = english ? "dictation" : "diktat"
-        let choice = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: wordsIn * 3 + 24)
-        let r = try await session.respond(to: "<\(marker)>\(text)</\(marker)>", options: choice)
-        return r.content
+        return try await ask("<\(marker)>\(text)</\(marker)>", instructions: english ? englishInstructions : norwegianInstructions, maxTokens: wordsIn * 3 + 24)
       } catch {
         log("Language model failed: \(error.localizedDescription)")
         return nil
@@ -763,9 +772,7 @@ enum LanguageModel {
     let list = sentences.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
     let response: String? = await withTimeout(seconds: 2.5 + Double(wordsIn) * 0.01) {
       do {
-        let session = LanguageModelSession(instructions: paragraphInstructions)
-        let r = try await session.respond(to: list + "\nSvar:", options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 24))
-        return r.content
+        return try await ask(list + "\nSvar:", instructions: paragraphInstructions, maxTokens: 24)
       } catch {
         log("Language model failed (paragraphs): \(error.localizedDescription)")
         return nil
@@ -793,7 +800,7 @@ enum LanguageModel {
 
   /// Gets the model ready before first use, so the first answer does not carry the startup time.
   static func warmUp() {
-    guard isAvailable else { return }
+    guard #available(macOS 26.0, *), isAvailable else { return }
     Task.detached(priority: .utility) {
       let session = LanguageModelSession(instructions: norwegianInstructions)
       session.prewarm()
@@ -978,9 +985,7 @@ extension LanguageModel {
     let input = (previous.map { (english ? "The line before, for context only: " : "Replikken før, bare til sammenheng: ") + $0 + "\n\n" } ?? "") + (english ? "The line: " : "Replikken: ") + utterance
     let response: String? = await withTimeout(seconds: 15) {
       do {
-        let session = LanguageModelSession(instructions: rules)
-        let choice = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 8)
-        return try await session.respond(to: input, options: choice).content
+        return try await ask(input, instructions: rules, maxTokens: 8)
       } catch {
         log("Key points failed: \(error.localizedDescription)")
         return nil
@@ -1017,9 +1022,7 @@ extension LanguageModel {
     let query = english ? "<text>\(text)</text>" : "<tekst>\(text)</tekst>"
     let response: String? = await withTimeout(seconds: 10 + Double(wordsIn) * 0.08) {
       do {
-        let session = LanguageModelSession(instructions: rules)
-        let choice = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: max(160, wordsIn * 4))
-        return try await session.respond(to: query, options: choice).content
+        return try await ask(query, instructions: rules, maxTokens: max(160, wordsIn * 4))
       } catch {
         log("Polish failed: \(error.localizedDescription)")
         return nil
@@ -1060,9 +1063,7 @@ extension LanguageModel {
     }
     let response: String? = await withTimeout(seconds: 14 + Double(wordsIn) * 0.05) {
       do {
-        let session = LanguageModelSession(instructions: rules)
-        let choice = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: max(220, wordsIn * 4))
-        return try await session.respond(to: query, options: choice).content
+        return try await ask(query, instructions: rules, maxTokens: max(220, wordsIn * 4))
       } catch {
         log("Command mode failed: \(error.localizedDescription)")
         return nil

@@ -146,8 +146,7 @@ struct MeetingRow: View {
       .padding(.horizontal, 12)
       .padding(.vertical, 10)
       .background(
-        ConcentricRectangle(corners: .concentric(minimum: 10), isUniform: true)
-          .fill(.white.opacity(hoverState.over ? 0.06 : 0))
+        ConcentricFill(.white.opacity(hoverState.over ? 0.06 : 0), minimum: 10)
       )
       .padding(6)
       .onHover { hoverState.over = $0 }

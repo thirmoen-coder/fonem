@@ -22,6 +22,7 @@
 "Teksten kommer straks." = "Your text is on its way.";
 "Fikk ikke gjort om talen til tekst" = "Couldn’t turn your speech into text";
 "Hørte ingenting" = "Didn’t hear anything";
+"Fonem lyttet på {1}. Er den dempet, eller er feil mikrofon valgt?" = "Fonem listened to {1}. Is it muted, or is the wrong microphone selected?";
 "Er mikrofonen dempet, eller er feil mikrofon valgt?" = "Is the microphone muted, or is the wrong microphone selected?";
 "Fant ikke noe tekstfelt" = "No text field found";
 "Teksten er kopiert. Lim den inn med ⌘V." = "The text is copied. Paste it with ⌘V.";

@@ -39,7 +39,7 @@ struct Backdrop: View {
       Image(nsImage: b)
         .resizable()
         .scaledToFill()
-        .backgroundExtensionEffect()
+        .continuesUnderSidebar()
         .ignoresSafeArea()
     } else {
       LinearGradient(colors: [Color(red: 0.17, green: 0.21, blue: 0.3), Color(red: 0.05, green: 0.06, blue: 0.09)], startPoint: .top, endPoint: .bottom)
@@ -57,16 +57,7 @@ struct GlassSurface: ViewModifier {
   var pressable = false
 
   func body(content: Content) -> some View {
-    let form = RoundedRectangle(cornerRadius: radius, style: .continuous)
-    content
-      .containerShape(form)
-      .glassEffect(glass, in: form)
-  }
-
-  private var glass: Glass {
-    var g = Glass.clear.tint(tone ?? Color.black.opacity(0.22))
-    if pressable { g = g.interactive() }
-    return g
+    content.glassContainer(radius: radius, tint: tone ?? Color.black.opacity(0.22), interactive: pressable)
   }
 }
 
@@ -113,7 +104,7 @@ struct Side<Content: View>: View {
         .padding(.bottom, 44)
         .frame(maxWidth: .infinity)
     }
-    .scrollEdgeEffectStyle(.soft, for: .top)
+    .softTopEdge()
   }
 }
 
@@ -471,7 +462,7 @@ struct NoticeView: View {
     }
     .padding(.horizontal, 16)
     .frame(minHeight: 38)
-    .glassEffect(.regular, in: Capsule())
+    .glass(.regular, in: Capsule())
     .frame(maxWidth: 520)
     .padding(.bottom, 22)
     .accessibilityElement(children: .combine)

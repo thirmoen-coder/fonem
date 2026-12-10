@@ -379,7 +379,7 @@ struct AudioTab: View {
       Row(
         heading: t("Mikrofon"),
         help: isBluetooth
-          ? t("Bluetooth-mikrofoner gir dårligere lyd og bruker et sekund på å våkne. Den innebygde gir best treff.")
+          ? t("Trådløse mikrofoner bruker et sekund eller to på å våkne. Macens egen mikrofon tar opp imens, så du mister ingen ord.")
           : t("Den innebygde mikrofonen gir som regel best treff.")
       ) {
         MicrophonePicker(m: m)
@@ -427,7 +427,11 @@ struct TextTab: View {
   var body: some View {
     let off = m.i.cleanup == .off
     if m.i.cleanup == .smart, !m.languageModelReady {
-      Banner(heading: t("Språkmodellen er ikke klar"), text: t("\(Formatting.capitalizeFirst(m.languageModelStatus)). Fonem rydder med Lett til den er på plass."))
+      if #available(macOS 26.0, *) {
+        Banner(heading: t("Språkmodellen er ikke klar"), text: t("\(Formatting.capitalizeFirst(m.languageModelStatus)). Fonem rydder med Lett til den er på plass."))
+      } else {
+        Banner(heading: t("Smart rydding krever macOS 26"), text: t("Fonem rydder med Lett på denne Macen."))
+      }
     }
     Surface {
       Row(heading: t("Rydding"), help: cleanupHelp) {
@@ -652,7 +656,7 @@ struct AboutTab: View {
           .font(.system(size: 15, weight: .semibold))
           .foregroundStyle(.white)
         Paragraph(t("Diktering som skjer på Macen din. Hold en tast, snakk, slipp, og teksten står der markøren er."))
-        Paragraph(t("Fonem er bygd på **NB-Whisper** fra Nasjonalbiblioteket, **Whisper** fra OpenAI og **whisper.cpp** for talegjenkjenning, **Silero VAD** for å finne tale i lyden, og språkmodellen i **macOS** for rydding. Glasset i vinduet og i pillen er **Liquid Glass**, tegnet av macOS selv."))
+        Paragraph(t("Fonem er bygd på **NB-Whisper** fra Nasjonalbiblioteket, **Whisper** fra OpenAI og **whisper.cpp** for talegjenkjenning, **Silero VAD** for å finne tale i lyden, og språkmodellen i **macOS** for rydding. Glasset i vinduet og i pillen tegnes av macOS selv."))
       }
       .padding(Metrics.input)
     }

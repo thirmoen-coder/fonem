@@ -352,7 +352,7 @@ struct NotepadSurface: View {
       .padding(.bottom, 12)
       .padding(.horizontal, 2)
     }
-    .glassEffect(.regular.tint(.black.opacity(0.4)), in: form)
+    .glass(.regular, tint: .black.opacity(0.4), floating: true, in: form)
     .padding(Notepad.edge)
     .preferredColorScheme(.dark)
   }

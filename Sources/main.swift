@@ -369,5 +369,8 @@ if !Tests.execute(arguments) {
   let appDelegate = AppDelegate()
   app.delegate = appDelegate
   app.setActivationPolicy(.accessory)
+  // Fonem is always dark. SwiftUI is told so in RootView, but pop-up menus follow the app: on a Mac in
+  // light mode they were drawn with black text on the dark window.
+  app.appearance = NSAppearance(named: .darkAqua)
   app.run()
 }

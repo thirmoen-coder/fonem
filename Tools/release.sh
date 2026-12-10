@@ -39,6 +39,6 @@ if gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1; then
 else
   gh release create "v$VERSION" build/Fonem.zip build/Fonem.zip.sha256 -R "$REPO" --target main \
     --title "Fonem $VERSION" \
-    --notes "Install with one line in Terminal: \`curl -fsSL https://fonem.app/install.sh | zsh\`. Needs a Mac with Apple Silicon and macOS 26 or later."
+    --notes "Install with one line in Terminal: \`curl -fsSL https://fonem.app/install.sh | zsh\`. Needs a Mac with Apple Silicon and macOS 15 or later."
 fi
 echo "✓ Fonem $VERSION is published ($(cut -c1-12 build/Fonem.zip.sha256)…)"

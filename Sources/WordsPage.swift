@@ -24,8 +24,7 @@ struct ListRow<Content: View>: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 10)
     .background(
-      ConcentricRectangle(corners: .concentric(minimum: 10), isUniform: true)
-        .fill(.white.opacity(hoverState.over ? 0.06 : 0))
+      ConcentricFill(.white.opacity(hoverState.over ? 0.06 : 0), minimum: 10)
     )
     .padding(6)
     .contentShape(Rectangle())
@@ -357,7 +356,7 @@ struct StylePage: View {
       HelpText(t("Gjelder \(k.apps)."))
         .padding(.bottom, 12)
 
-      GlassEffectContainer(spacing: Metrics.airGap) {
+      GlassGroup(spacing: Metrics.airGap) {
         HStack(alignment: .top, spacing: Metrics.airGap) {
           ForEach(Self.styles, id: \.0) { style, name, subtitle in
             StyleCard(
@@ -423,8 +422,7 @@ struct StyleCard: View {
           .padding(.vertical, 11)
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(
-            ConcentricRectangle(corners: .concentric(minimum: 10), isUniform: true)
-              .fill(isMail ? Color.white.opacity(0.08) : Palette.accent.opacity(selected ? 0.34 : 0.2))
+            ConcentricFill(isMail ? Color.white.opacity(0.08) : Palette.accent.opacity(selected ? 0.34 : 0.2), minimum: 10)
           )
           .padding(.top, 16)
         Spacer(minLength: 0)

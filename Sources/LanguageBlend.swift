@@ -47,6 +47,13 @@ enum LanguageBlend {
   private static let lock = NSLock()
   private static var remembered: [String: Bool] = [:]
 
+  /// The Norwegian word lists this Mac has. With none of them both are kept: then no word is called
+  /// wrong, and nothing is changed.
+  private static var norwegianLists: [String] {
+    let found = ["nb", "nn"].filter(SpellCheck.hasWordList)
+    return found.isEmpty ? ["nb", "nn"] : found
+  }
+
   private static func isSpelled(_ word: String, _ language: [String]) -> Bool {
     let marker = language.joined() + ":" + word
     lock.lock()
@@ -77,7 +84,7 @@ enum LanguageBlend {
 
   /// A Norwegian word or name (Bokmål or Nynorsk).
   static func isNorwegian(_ word: String) -> Bool {
-    isSpelled(word, ["nb", "nn"]) || isSpelled(word.prefix(1).uppercased() + word.dropFirst(), ["nb", "nn"])
+    isSpelled(word, norwegianLists) || isSpelled(word.prefix(1).uppercased() + word.dropFirst(), norwegianLists)
   }
 
   /// An English word. Also tried in lowercase (“Shop” and “shop” are the same word).
