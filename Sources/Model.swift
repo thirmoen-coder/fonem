@@ -194,7 +194,11 @@ final class AppModel: ObservableObject {
     }
     let all = Store.history.value
     new(\.rowCount, all.count)
-    new(\.rows, Array(all.prefix(1000)))
+    if #available(macOS 26.0, *), rows != all, GlassState.shared.window != nil {
+      GlassState.shared.reconcile(all)
+      rawShown.formIntersection(Set(all.map(\.id)).union(GlassState.shared.drafts.map(\.id)))
+    }
+    new(\.rows, all)
     new(\.dictionary, Store.dictionary.value)
     new(\.snippets, Store.snippets.value)
   }
@@ -294,11 +298,12 @@ final class AppModel: ObservableObject {
   // MARK: Settings
 
   func store(_ changeObserver: (inout Settings) -> Void) {
+    guard Store.settings.ready() else { return }
     let old = Store.settings.value
     var changed = old
     changeObserver(&changed)
     guard changed != old else { return }
-    Store.settings.modify { $0 = changed }
+    guard Store.settings.commit({ $0 = changed }) else { i = old; return }
     AppCore.settingsChanged(from: old, to: changed)
   }
 
@@ -322,6 +327,7 @@ final class AppModel: ObservableObject {
 
   func goTo(_ new: String) {
     if page != new {
+      if #available(macOS 26.0, *), GlassState.shared.working || GlassState.shared.editing != nil { return }
       searchText = ""
       visibleCount = 60
       page = new
@@ -409,7 +415,7 @@ final class AppModel: ObservableObject {
   }
 
   func delete(_ n: MeetingNote) {
-    Store.meetings.modify { $0.removeAll { $0.id == n.id } }
+    guard Store.meetings.commit({ $0.removeAll { $0.id == n.id } }) else { return }
     if openMeeting == n.id { openMeeting = nil }
     refreshStatus()
   }
@@ -419,18 +425,22 @@ final class AppModel: ObservableObject {
       Dictation.shared.stopPlayback()
       player = nil
     }
-    Store.history.modify { $0.removeAll { $0.id == r.id } }
-    RecordingStore.delete(r.id)
+    guard Store.history.commit({ $0.removeAll { $0.id == r.id } }) else { return }
+    Dictation.shared.forgetLast(r.id)
+    if !RecordingStore.delete(r.id) { si(t("Kunne ikke fjerne alle opptakene."), failure: true) }
     refresh()
   }
 
   func deleteHistory(includingStats: Bool) {
     Dictation.shared.stopPlayback()
     player = nil
-    Store.history.modify { $0.removeAll() }
-    RecordingStore.deleteAll()
-    if includingStats { Store.statistics.modify { $0 = Statistics() } }
+    guard Store.history.commit({ $0.removeAll() }) else { return }
+    Dictation.shared.forgetLast()
+    let removed = RecordingStore.deleteAll()
+    let reset = !includingStats || Store.statistics.commit { $0 = Statistics() }
     refresh()
+    guard removed else { si(t("Kunne ikke fjerne alle opptakene."), failure: true); return }
+    guard reset else { return }
     si(t("Historikken er slettet"))
   }
 
@@ -452,7 +462,12 @@ final class AppModel: ObservableObject {
     guard word.count <= 60 else { s.failure = t("Ordet må ha mellom 1 og 60 tegn."); return }
     let replaces = s.replaces.trimmingCharacters(in: .whitespacesAndNewlines)
     let id = s.id
-    Store.dictionary.modify { list in
+    var duplicate = false
+    guard Store.dictionary.commit({ list in
+      if !id.isEmpty, list.contains(where: { $0.id != id && $0.word.lowercased() == word.lowercased() }) {
+        duplicate = true
+        return
+      }
       if let n = list.firstIndex(where: { $0.id == id }) {
         list[n].word = word
         list[n].replaces = replaces
@@ -462,7 +477,8 @@ final class AppModel: ObservableObject {
       } else {
         list.insert(DictionaryEntry(word: word, replaces: replaces), at: 0)
       }
-    }
+    }) else { return }
+    guard !duplicate else { s.failure = t("Ordet finnes allerede i ordboka."); return }
     s.isPresented = false
     refresh()
   }
@@ -490,7 +506,7 @@ final class AppModel: ObservableObject {
       return
     }
     var result = (added: 0, extended: 0)
-    Store.dictionary.modify { result = WordImport.merge(&$0, rows) }
+    guard Store.dictionary.commit({ result = WordImport.merge(&$0, rows) }) else { return }
     refresh()
     if result.added == 0, result.extended == 0 {
       si(t("Alle ordene i fila fantes fra før"))
@@ -517,7 +533,7 @@ final class AppModel: ObservableObject {
   }
 
   func deleteWord(_ o: DictionaryEntry) {
-    Store.dictionary.modify { $0.removeAll { $0.id == o.id } }
+    guard Store.dictionary.commit({ $0.removeAll { $0.id == o.id } }) else { return }
     refresh()
     si(t("Fjernet «\(o.word)»"))
   }
@@ -542,7 +558,7 @@ final class AppModel: ObservableObject {
     guard content.count <= 4000 else { s.failure = t("Teksten må ha mellom 1 og 4000 tegn."); return }
     let id = s.id
     var exists = false
-    Store.snippets.modify { list in
+    guard Store.snippets.commit({ list in
       if list.contains(where: { $0.id != id && $0.trigger.lowercased() == trigger.lowercased() }) {
         exists = true
         return
@@ -553,7 +569,7 @@ final class AppModel: ObservableObject {
       } else {
         list.insert(Snippet(trigger: trigger, text: content), at: 0)
       }
-    }
+    }) else { return }
     if exists {
       s.failure = t("Du har alt en snarvei for «\(trigger)».")
       return
@@ -563,7 +579,7 @@ final class AppModel: ObservableObject {
   }
 
   func deleteSnippet(_ v: Snippet) {
-    Store.snippets.modify { $0.removeAll { $0.id == v.id } }
+    guard Store.snippets.commit({ $0.removeAll { $0.id == v.id } }) else { return }
     refresh()
     si(t("Fjernet «\(v.trigger)»"))
   }
@@ -618,30 +634,31 @@ final class AppModel: ObservableObject {
       si(t("Velg en annen modell før du sletter denne."), failure: true)
       return
     }
-    try? FileManager.default.removeItem(at: ModelCatalog.path(m))
+    do {
+      try FileManager.default.removeItem(at: ModelCatalog.path(m))
+      store {
+        if $0.preferredMultilingualModel == id { $0.preferredMultilingualModel = nil }
+        $0.nordicModelChoices = $0.nordicModelChoices?.filter { $0.value != id }
+      }
+    } catch { si(error.localizedDescription, failure: true) }
     refreshStatus()
   }
 
   // MARK: Spoken language
 
-  /// Selects the spoken language in the onboarding, and with it the matching model: the National Library's for Norwegian,
-  /// the multilingual one for everything else. A model that is already downloaded and knows the language is kept.
-  func chooseSpokenLanguage(_ code: String) {
-    store {
-      $0.language = code
-      let selected = ModelCatalog.find($0.model)
-      let supportsLanguage = selected.map { SpeechLanguage.isNorwegian(code) || !$0.norwegian } ?? false
-      let installed = selected.map(ModelCatalog.isInstalled) ?? false
-      if !(supportsLanguage && installed) { $0.model = SpeechLanguage.recommendedModel(code) }
+  func chooseSpokenLanguage(_ code: String) { changeSpokenLanguage(code) }
+
+  func chooseSpeechModel(_ id: String) {
+    guard !SpeechLanguage.needsOtherModel(Store.settings.value.language, id) else {
+      si(t("Velg norsk som talespråk før du bruker en norsk modell."), failure: true)
+      return
     }
+    store { $0.selectSpeechModel(id) }
   }
 
   /// Selects the spoken language in the settings. The model follows when the one in use does not know the language.
   func changeSpokenLanguage(_ code: String) {
-    store {
-      $0.model = SpeechLanguage.model(for: code, after: $0.language, current: $0.model, isInstalled: ModelCatalog.isInstalled)
-      $0.language = code
-    }
+    store { $0.selectLanguage(code) }
   }
 
   // MARK: App language

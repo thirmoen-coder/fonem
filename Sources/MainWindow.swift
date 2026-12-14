@@ -77,6 +77,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
   func present(page: String? = nil, activate: Bool = true) {
     if let page { model.goTo(page) }
     model.refresh()
+    // The pill's History menu opens "hjem" explicitly. A normal window
+    // presentation has no page and keeps the user's panel preference.
+    if #available(macOS 26.0, *), page == "hjem", activate, model.i.onboardingDone,
+      !GlassState.shared.busy, model.page == "hjem", GlassState.shared.editing == nil {
+      GlassState.shared.history = true
+    }
     // As long as the app only lives in the menu bar, macOS puts its windows on top of whatever is in front,
     // including another app in full screen, and there they stay in front. The app must be a regular app
     // BEFORE the window is created and shown (measured: a window created while the app lives in the menu bar ends up in
@@ -125,7 +131,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
   private func build() {
     let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-    let size = NSSize(width: min(1080, screen.width - 60), height: min(740, screen.height - 60))
+    var size = NSSize(width: min(1080, screen.width - 60), height: min(740, screen.height - 60))
+    if #available(macOS 26.0, *) {
+      size = NSSize(width: min(1110, screen.width - 60), height: min(744, screen.height - 60))
+    }
     let v = NSWindow(
       contentRect: NSRect(origin: .zero, size: size),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -139,17 +148,52 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     // The toolbar, title and search field from SwiftUI are attached to the window.
     let hostingView = NSHostingController(rootView: RootView(m: model))
-    hostingView.sceneBridgingOptions = [.all]
+    if #available(macOS 26.0, *) {
+      // The header is part of the workspace. Keep the native window buttons,
+      // without adding another title or a second set of toolbar commands.
+      let state = GlassState.shared
+      state.window = v
+      state.reconcile(model.rows)
+      hostingView.sizingOptions = []
+      hostingView.sceneBridgingOptions = []
+      v.toolbarStyle = .unified
+      v.toolbar = NSToolbar(identifier: "FonemGlassToolbar")
+      v.titleVisibility = .hidden
+      v.titlebarSeparatorStyle = .none
+      v.backgroundColor = NSColor(GlassInk.paper)
+      v.appearance = state.theme.appearance
+      v.minSize = NSSize(width: 800, height: 535)
+    } else {
+      hostingView.sceneBridgingOptions = [.all]
+    }
     v.contentViewController = hostingView
     v.setContentSize(size)
     v.center()
-    v.setFrameAutosaveName("TaleVindu")
+    if ProcessInfo.processInfo.environment["FONEM_DATA"] == nil {
+      v.setFrameAutosaveName("TaleVindu")
+    }
     win = v
   }
 
   // MARK: The window
 
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    if #available(macOS 26.0, *) {
+      let state = GlassState.shared
+      if state.editing != nil { return false }
+      // A close returns to the menu bar. Never leave an invisible microphone
+      // running. A finished manuscript is available on reopening the window.
+      if state.recording { state.stopAndTranscribe(model) }
+      if state.preparing { state.discard() }
+    }
+    return true
+  }
+
   func windowWillClose(_ notification: Notification) {
+    if #available(macOS 26.0, *) {
+      GlassState.shared.player.stop()
+      GlassState.shared.showStatus = false
+    }
     statusTimer?.invalidate()
     statusTimer = nil
     model.windowClosed()
@@ -174,13 +218,31 @@ final class MainWindow: NSObject, NSWindowDelegate {
   }
 
   func phaseChanged() {
+    if #available(macOS 26.0, *), Dictation.shared.phase != .idle {
+      // The global hotkey and pill retain their normal paste semantics. Hand
+      // off the mic rather than capturing another app into the workspace.
+      let state = GlassState.shared
+      state.player.stop()
+      if state.preparing { state.discard() }
+      if state.recording { state.stopAndTranscribe(model, includeTail: false) }
+    }
     guard isShown else { return }
     model.phaseChanged()
   }
 
   func rowAdded(_ row: HistoryEntry) {
-    guard isShown else { return }
+    guard isShown else {
+      if #available(macOS 26.0, *), Store.history.value.first?.id == row.id {
+        // Do not decode a waveform or read the microphone while closed.
+        // Resolve the new selection against the refreshed list on reopening.
+        GlassState.shared.selected = row.id
+      }
+      return
+    }
     model.rowAdded(row)
+    if #available(macOS 26.0, *), model.rows.first?.id == row.id {
+      GlassState.shared.receive(row, model)
+    }
   }
 
   func captured(_ h: Hotkey.Event) { model.captured(h) }

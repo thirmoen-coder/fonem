@@ -3,3 +3,4 @@
 /* Feil når opptaket ikke starter (vises i kortet «Fikk ikke startet mikrofonen») */
 "Fant ingen mikrofon. Koble til en mikrofon eller AirPods." = "No microphone found. Connect a microphone or AirPods.";
 "Kunne ikke starte opptaket: {1}" = "Couldn’t start recording: {1}";
+"Opptaket ble ikke lagret." = "Could not save the audio recording.";

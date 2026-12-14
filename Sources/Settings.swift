@@ -96,7 +96,7 @@ enum HotkeyChoice: String, Codable, CaseIterable {
 
 struct Settings: Codable, Equatable {
   /// The settings a new installation starts with: speech language and speech model follow the Mac's language.
-  /// Norwegian Mac: Norwegian and the National Library's model. Otherwise the Mac's language and the multilingual model.
+  /// Norwegian, Swedish and Danish have dedicated local models.
   static func forNewInstall() -> Settings {
     var i = Settings()
     let environment = ProcessInfo.processInfo.environment
@@ -115,6 +115,47 @@ struct Settings: Codable, Equatable {
 
   var language: String = "no"                 // “auto” or one of the codes in SpeechLanguage.all (no, nn, en, de …)
   var model: String = "nb-large-q5"
+  var preferredMultilingualModel: String?
+  // Keep explicit choices for Danish and Swedish independent of each other
+  // and of the model used for automatic recognition.
+  var nordicModelChoices: [String: String]?
+
+  mutating func selectSpeechModel(_ id: String) {
+    guard !SpeechLanguage.needsOtherModel(language, id) else { return }
+    model = id
+    if SpeechLanguage.specialists[language] != nil {
+      var choices = nordicModelChoices ?? [:]
+      choices[language] = id
+      nordicModelChoices = choices
+    } else if SpeechLanguage.multilingual(id) { preferredMultilingualModel = id }
+  }
+
+  mutating func selectLanguage(_ code: String, isInstalled: (ModelInfo) -> Bool = ModelCatalog.isInstalled) {
+    let code = SpeechLanguage.normalized(code)
+    if SpeechLanguage.multilingual(model), SpeechLanguage.specialists[language] == nil {
+      preferredMultilingualModel = model
+    }
+    let current = SpeechLanguage.isNorwegian(code) ? model : preferredMultilingualModel ?? model
+    if let id = SpeechLanguage.specialists[code], let specialist = ModelCatalog.find(id) {
+      if let choice = nordicModelChoices?[code], !SpeechLanguage.needsOtherModel(code, choice),
+        let saved = ModelCatalog.find(choice), isInstalled(saved) {
+        model = choice
+      } else if isInstalled(specialist) {
+        model = id
+      } else if let candidate = ModelCatalog.find(current), SpeechLanguage.multilingual(current),
+        isInstalled(candidate) || (current == preferredMultilingualModel && current == "large-v3-q5") {
+        model = current
+      } else {
+        // Keep existing installations usable offline while offering the new
+        // model in Settings. A fresh installation starts with the specialist.
+        model = ModelCatalog.all.first { SpeechLanguage.multilingual($0.id) && isInstalled($0) }?.id ?? id
+      }
+    } else {
+      model = SpeechLanguage.model(for: code, after: language, current: current, isInstalled: isInstalled)
+    }
+    language = code
+  }
+
   var cleanup: CleanupLevel = .smart
   var voiceCommands: Bool = true          // «ny linje», «nytt avsnitt» (new line, new paragraph)
   var removeFillerWords: Bool = true
@@ -154,92 +195,197 @@ struct Settings: Codable, Equatable {
   init(from d: Decoder) throws {
     let c = try d.container(keyedBy: CodingKeys.self)
     let s = Settings()
-    func read<T: Decodable>(_ k: CodingKeys, _ std: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? std }
-    hotkey = read(.hotkey, s.hotkey)
-    customKeyCode = read(.customKeyCode, s.customKeyCode)
-    customModifiers = read(.customModifiers, s.customModifiers)
-    customDisplay = read(.customDisplay, s.customDisplay)
-    language = read(.language, s.language)
-    model = read(.model, s.model)
-    cleanup = read(.cleanup, s.cleanup)
-    voiceCommands = read(.voiceCommands, s.voiceCommands)
-    removeFillerWords = read(.removeFillerWords, s.removeFillerWords)
-    paragraphs = read(.paragraphs, s.paragraphs)
-    detectCalls = read(.detectCalls, s.detectCalls)
-    blockEmoji = read(.blockEmoji, s.blockEmoji)
-    stylePersonal = read(.stylePersonal, s.stylePersonal)
-    styleWork = read(.styleWork, s.styleWork)
-    styleEmail = read(.styleEmail, s.styleEmail)
-    styleOther = read(.styleOther, s.styleOther)
-    sounds = read(.sounds, s.sounds)
-    volume = read(.volume, s.volume)
-    muteMedia = read(.muteMedia, s.muteMedia)
-    microphone = read(.microphone, s.microphone)
-    alwaysShowPill = read(.alwaysShowPill, s.alwaysShowPill)
-    pillPlacement = read(.pillPlacement, s.pillPlacement)
-    launchAtLogin = read(.launchAtLogin, s.launchAtLogin)
-    saveHistory = read(.saveHistory, s.saveHistory)
-    spaceAfter = read(.spaceAfter, s.spaceAfter)
-    releaseModelAfterMin = read(.releaseModelAfterMin, s.releaseModelAfterMin)
-    backdrop = read(.backdrop, s.backdrop)
-    onboardingDone = read(.onboardingDone, s.onboardingDone)
-    commandMode = read(.commandMode, s.commandMode)
-    pressEnter = read(.pressEnter, s.pressEnter)
-    saveAudio = read(.saveAudio, s.saveAudio)
-    notepad = read(.notepad, s.notepad)
-    polish = read(.polish, s.polish)
-    learnWords = read(.learnWords, s.learnWords)
-    fixEnglishWords = read(.fixEnglishWords, s.fixEnglishWords)
-    checkUpdates = read(.checkUpdates, s.checkUpdates)
-    appLanguage = read(.appLanguage, s.appLanguage)
+    func read<T: Decodable>(_ k: CodingKeys, _ std: T) throws -> T { try c.decodeIfPresent(T.self, forKey: k) ?? std }
+    hotkey = try read(.hotkey, s.hotkey)
+    customKeyCode = try read(.customKeyCode, s.customKeyCode)
+    customModifiers = try read(.customModifiers, s.customModifiers)
+    customDisplay = try read(.customDisplay, s.customDisplay)
+    language = SpeechLanguage.normalized(try read(.language, s.language))
+    // Keep decoding independent of ModelCatalog.all (localized via Store.settings itself).
+    let saved = try read(.model, s.model)
+    if let prior = try c.decodeIfPresent(String.self, forKey: .preferredMultilingualModel), SpeechLanguage.multilingual(prior) {
+      preferredMultilingualModel = prior
+    }
+    let choices = try c.decodeIfPresent([String: String].self, forKey: .nordicModelChoices)
+    nordicModelChoices = choices?.filter { SpeechLanguage.specialists[$0.key] != nil &&
+      !SpeechLanguage.needsOtherModel($0.key, $0.value) }
+    let candidate = SpeechLanguage.needsOtherModel(language, saved) ? nordicModelChoices?[language] ?? preferredMultilingualModel ?? saved : saved
+    model = SpeechLanguage.compatibleModel(candidate, for: language)
+    cleanup = try read(.cleanup, s.cleanup)
+    voiceCommands = try read(.voiceCommands, s.voiceCommands)
+    removeFillerWords = try read(.removeFillerWords, s.removeFillerWords)
+    paragraphs = try read(.paragraphs, s.paragraphs)
+    detectCalls = try read(.detectCalls, s.detectCalls)
+    blockEmoji = try read(.blockEmoji, s.blockEmoji)
+    stylePersonal = try read(.stylePersonal, s.stylePersonal)
+    styleWork = try read(.styleWork, s.styleWork)
+    styleEmail = try read(.styleEmail, s.styleEmail)
+    styleOther = try read(.styleOther, s.styleOther)
+    sounds = try read(.sounds, s.sounds)
+    volume = try read(.volume, s.volume)
+    muteMedia = try read(.muteMedia, s.muteMedia)
+    microphone = try read(.microphone, s.microphone)
+    alwaysShowPill = try read(.alwaysShowPill, s.alwaysShowPill)
+    pillPlacement = try read(.pillPlacement, s.pillPlacement)
+    launchAtLogin = try read(.launchAtLogin, s.launchAtLogin)
+    saveHistory = try read(.saveHistory, s.saveHistory)
+    spaceAfter = try read(.spaceAfter, s.spaceAfter)
+    releaseModelAfterMin = try read(.releaseModelAfterMin, s.releaseModelAfterMin)
+    backdrop = try read(.backdrop, s.backdrop)
+    onboardingDone = try read(.onboardingDone, s.onboardingDone)
+    commandMode = try read(.commandMode, s.commandMode)
+    pressEnter = try read(.pressEnter, s.pressEnter)
+    saveAudio = try read(.saveAudio, s.saveAudio)
+    notepad = try read(.notepad, s.notepad)
+    polish = try read(.polish, s.polish)
+    learnWords = try read(.learnWords, s.learnWords)
+    fixEnglishWords = try read(.fixEnglishWords, s.fixEnglishWords)
+    checkUpdates = try read(.checkUpdates, s.checkUpdates)
+    appLanguage = try read(.appLanguage, s.appLanguage)
   }
 
   /// The names on disk. They never change, so saved data from older versions can be read.
-  enum CodingKeys: String, CodingKey { case hotkey = "hurtigtast", customKeyCode = "egenTastekode", customModifiers = "egneModifikatorer", customDisplay = "egenVisning", language = "sprak", model = "modell", cleanup = "rydding", voiceCommands = "talekommandoer", removeFillerWords = "fjernFyllord", paragraphs = "avsnitt", detectCalls = "oppdagSamtaler", blockEmoji = "sperrEmoji", stylePersonal = "stilPersonlig", styleWork = "stilJobb", styleEmail = "stilEpost", styleOther = "stilAnnet", sounds = "lyder", volume = "lydstyrke", muteMedia = "dempMedier", microphone = "mikrofon", alwaysShowPill = "visPilleAlltid", pillPlacement = "pilleplass", launchAtLogin = "startVedInnlogging", saveHistory = "lagreHistorikk", spaceAfter = "mellomromEtter", releaseModelAfterMin = "frigjorModellEtterMin", backdrop = "bakgrunn", onboardingDone = "innforingFerdig", commandMode = "kommandomodus", pressEnter = "trykkEnter", saveAudio = "lagreLyd", notepad = "notatblokk", polish = "finpuss", learnWords = "laerOrd", fixEnglishWords = "engelskeOrd", checkUpdates = "sjekkOppdateringer", appLanguage = "appsprak" }
+  enum CodingKeys: String, CodingKey { case hotkey = "hurtigtast", customKeyCode = "egenTastekode", customModifiers = "egneModifikatorer", customDisplay = "egenVisning", language = "sprak", model = "modell", preferredMultilingualModel = "flersprakligModell", nordicModelChoices = "nordiskeModeller", cleanup = "rydding", voiceCommands = "talekommandoer", removeFillerWords = "fjernFyllord", paragraphs = "avsnitt", detectCalls = "oppdagSamtaler", blockEmoji = "sperrEmoji", stylePersonal = "stilPersonlig", styleWork = "stilJobb", styleEmail = "stilEpost", styleOther = "stilAnnet", sounds = "lyder", volume = "lydstyrke", muteMedia = "dempMedier", microphone = "mikrofon", alwaysShowPill = "visPilleAlltid", pillPlacement = "pilleplass", launchAtLogin = "startVedInnlogging", saveHistory = "lagreHistorikk", spaceAfter = "mellomromEtter", releaseModelAfterMin = "frigjorModellEtterMin", backdrop = "bakgrunn", onboardingDone = "innforingFerdig", commandMode = "kommandomodus", pressEnter = "trykkEnter", saveAudio = "lagreLyd", notepad = "notatblokk", polish = "finpuss", learnWords = "laerOrd", fixEnglishWords = "engelskeOrd", checkUpdates = "sjekkOppdateringer", appLanguage = "appsprak" }
 }
 
 // MARK: - JSON store
 
-/// Reads and writes one Codable value to a file. Writing is atomic, so a
-/// crash in the middle of saving never leaves half a file.
+/// The lock covers the whole read/modify/write transaction. Values in this store
+/// have value semantics. Never call into the UI while holding the lock.
 final class FileStore<T: Codable> {
   private let url: URL
   private let lock = NSLock()
   private var storedValue: T
+  private var unreadable = false
+  private var dirty = false
+  private var alertScheduled = false
 
   init(_ fileName: String, standard: T) {
     url = Paths.file(fileName)
-    if let data = try? Data(contentsOf: url), let v = try? JSONDecoder.storage.decode(T.self, from: data) {
-      storedValue = v
-    } else {
-      storedValue = standard
-    }
-  }
-
-  var value: T {
-    lock.lock(); defer { lock.unlock() }
-    return storedValue
-  }
-
-  /// Changes the value and saves. Returns the new value.
-  @discardableResult
-  func modify(_ f: (inout T) -> Void) -> T {
-    lock.lock()
-    f(&storedValue)
-    let new = storedValue
-    lock.unlock()
-    save(new)
-    return new
-  }
-
-  private func save(_ v: T) {
+    storedValue = standard
     do {
-      let data = try JSONEncoder.storage.encode(v)
-      try data.write(to: url, options: .atomic)
+      storedValue = try read()
+    } catch CocoaError.fileReadNoSuchFile {
+      // Only a missing file is a new installation.
     } catch {
-      log("Could not save \(url.lastPathComponent): \(error.localizedDescription)")
+      unreadable = true
+      report(error)
     }
   }
+
+  private func read() throws -> T {
+    let data = try Data(contentsOf: url)
+    do {
+      return try JSONDecoder.storage.decode(T.self, from: data)
+    } catch let error as DecodingError {
+      // Only a single malformed preference in an otherwise valid settings
+      // object may be recovered. Never relax decoding of history or notes.
+      guard T.self == Settings.self,
+        var fields = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+      else { throw error }
+      let context: DecodingError.Context
+      switch error {
+      case .typeMismatch(_, let ctx), .valueNotFound(_, let ctx), .dataCorrupted(let ctx): context = ctx
+      default: throw error
+      }
+      guard let key = context.codingPath.first?.stringValue,
+        fields.removeValue(forKey: key) != nil else { throw error }
+      // A damaged privacy preference must never silently turn on collection.
+      if ["lagreHistorikk", "lagreLyd", "oppdagSamtaler", "laerOrd", "sjekkOppdateringer"].contains(key) {
+        fields[key] = false
+      }
+      let recovered = try JSONDecoder.storage.decode(T.self, from: JSONSerialization.data(withJSONObject: fields))
+      let backup = url.appendingPathExtension("bak")
+      if (try? Data(contentsOf: backup)) != data {
+        let target = FileManager.default.fileExists(atPath: backup.path)
+          ? url.appendingPathExtension(UUID().uuidString + ".bak") : backup
+        try data.write(to: target, options: .withoutOverwriting)
+      }
+      log("Recovered one invalid setting. Original preserved in a backup.")
+      return recovered
+    }
+  }
+
+  var value: T { lock.withLock { storedValue } }
+  var hasUnsavedChanges: Bool { lock.withLock { dirty } }
+
+  /// A failed read always blocks writes, even if the user has dismissed the alert.
+  @discardableResult
+  func ready() -> Bool {
+    lock.withLock { recoverRead() }
+  }
+
+  private func recoverRead() -> Bool {
+    guard unreadable else { return true }
+    do {
+      storedValue = try read()
+      unreadable = false
+      return true
+    } catch {
+      report(error)
+      return false
+    }
+  }
+
+  /// Edits either commit to disk or leave the last value intact. For live speech
+  /// and notes only, keep a marked, retryable draft if the device cannot write.
+  @discardableResult
+  func commit(keepingDraft: Bool = false, _ change: (inout T) -> Void) -> Bool {
+    lock.withLock { transaction(keepingDraft, change) }
+  }
+
+  @discardableResult
+  func modify(_ change: (inout T) -> Void) -> T {
+    lock.withLock {
+      _ = transaction(false, change)
+      return storedValue
+    }
+  }
+
+  private func transaction(_ keepingDraft: Bool, _ change: (inout T) -> Void) -> Bool {
+    guard recoverRead() else { return false }
+    var next = storedValue
+    change(&next)
+    do {
+      try JSONEncoder.storage.encode(next).write(to: url, options: .atomic)
+      storedValue = next
+      dirty = false
+      return true
+    } catch {
+      if keepingDraft { storedValue = next; dirty = true }
+      report(error)
+      return false
+    }
+  }
+
+  func flush() -> Bool {
+    lock.withLock { !dirty || transaction(true, { _ in }) }
+  }
+
+  private func report(_ error: Error) {
+    let reading = unreadable
+    let name = url.lastPathComponent
+    log("Storage error for \(name): \(error.localizedDescription)")
+    guard !alertScheduled else { return }
+    alertScheduled = true
+    let pending = dirty
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let stillRelevant = self.lock.withLock {
+        self.alertScheduled = false
+        return reading ? self.unreadable : !pending || self.dirty
+      }
+      guard stillRelevant else { return }
+      StorageFeedback.present?(name, reading, pending) {
+        self.ready() && self.flush()
+      }
+    }
+  }
+}
+
+/// Installed only by the interactive app. Command-line tools never show dialogs.
+enum StorageFeedback {
+  static var present: ((String, Bool, Bool, @escaping () -> Bool) -> Void)?
 }
 
 extension JSONEncoder {
@@ -326,9 +472,9 @@ struct Statistics: Codable, Equatable {
   init() {}
   init(from d: Decoder) throws {
     let c = try d.container(keyedBy: CodingKeys.self)
-    days = (try? c.decodeIfPresent([String: Day].self, forKey: .days)) ?? [:]
-    apps = (try? c.decodeIfPresent([String: Int].self, forKey: .apps)) ?? [:]
-    categories = (try? c.decodeIfPresent([String: Int].self, forKey: .categories)) ?? [:]
+    days = try c.decodeIfPresent([String: Day].self, forKey: .days) ?? [:]
+    apps = try c.decodeIfPresent([String: Int].self, forKey: .apps) ?? [:]
+    categories = try c.decodeIfPresent([String: Int].self, forKey: .categories) ?? [:]
   }
 
   static func key(_ d: Date) -> String {

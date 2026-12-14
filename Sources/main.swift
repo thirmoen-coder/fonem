@@ -37,14 +37,23 @@ enum AppCore {
   }
 
   /// Quits and opens the app again. `quietly` starts it in the menu bar only, without the window.
+  static var quitting = false
+  static var restartQuietly: Bool?
+
   static func relaunch(quietly: Bool = false) {
+    guard !quitting else { return }
+    restartQuietly = quietly
+    NSApp.terminate(nil)
+  }
+
+  static func restartIfRequested() {
+    guard let quietly = restartQuietly else { return }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/sh")
     // Waits until this one has quit: before that, “open” would only bring it forward.
     let wait = "n=0; while kill -0 $1 2>/dev/null && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done; sleep 0.3; "
     p.arguments = ["-c", wait + (quietly ? "/usr/bin/open \"$0\" --args --stille" : "/usr/bin/open \"$0\""), Bundle.main.bundlePath, "\(ProcessInfo.processInfo.processIdentifier)"]
     try? p.run()
-    NSApp.terminate(nil)
   }
 
   static func stateChanged() {
@@ -57,6 +66,9 @@ enum AppCore {
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    StorageFeedback.present = { [weak self] name, reading, pending, retry in
+      self?.reportStorage(name, reading: reading, pending: pending, retry: retry)
+    }
     NSWindow.allowsAutomaticWindowTabbing = false
     buildMenu()
 
@@ -83,25 +95,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     d.onOpen = { page in MainWindow.shared.present(page: page) }
     d.onCapture = { h in MainWindow.shared.captured(h) }
     d.onTestLevel = { MainWindow.shared.testLevel($0) }
-    var downloading: String?
     ModelDownloader.shared.onChanged = {
-      let finished = ModelDownloader.shared.active == nil ? downloading : nil
-      downloading = ModelDownloader.shared.active
-      var i = Store.settings.value
-      // The multilingual model was downloaded for the language being spoken: use it.
-      if finished == LanguageBlend.supportModel, SpeechLanguage.needsOtherModel(i.language, i.model) {
-        let old = i
-        let model = SpeechLanguage.model(for: i.language, after: i.language, current: i.model, isInstalled: ModelCatalog.isInstalled)
-        if model != old.model {
-          i = Store.settings.modify { $0.model = model }
-          AppCore.settingsChanged(from: old, to: i)
-        }
-      }
+      // A download does not change the spoken language or the selected model.
+      let i = Store.settings.value
       // A new model that has just been downloaded is loaded right away if it is the one selected.
       // The same goes for the multilingual model that listens alongside.
       if ModelDownloader.shared.active == nil, let m = ModelCatalog.find(i.model), ModelCatalog.isInstalled(m) {
         let support = LanguageBlend.support(for: i)
-        if !SpeechEngine.shared.isLoaded {
+        if SpeechEngine.shared.loadedID != i.model {
           SpeechEngine.shared.warmUp(i.model, support: support) { _ in DispatchQueue.main.async { AppCore.stateChanged() } }
         } else if support != nil {
           SpeechEngine.shared.warmUp(i.model, support: support)
@@ -299,11 +300,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
+  private var storageAlerts = Set<String>()
+
+  private func reportStorage(_ name: String, reading: Bool, pending: Bool, retry: () -> Bool) {
+    guard !AppCore.quitting, storageAlerts.insert(name).inserted else { return }
+    defer { storageAlerts.remove(name) }
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = reading ? t("Kunne ikke lese \(name)") : t("Kunne ikke lagre \(name)")
+    alert.informativeText = reading
+      ? t("Originalen er urørt. Gjenopprett filen fra en sikkerhetskopi i Finder, og prøv igjen.")
+      : (pending ? t("Utkastet finnes bare i minnet. Frigjør plass eller sjekk skrivetilgangen før du prøver igjen.")
+        : t("Endringen ble ikke lagret. Sjekk ledig plass og skrivetilgang før du gjør endringen på nytt."))
+    let canRetry = reading || pending
+    if canRetry { alert.addButton(withTitle: t("Prøv igjen")) }
+    alert.addButton(withTitle: t("Vis i Finder"))
+    alert.addButton(withTitle: t("Lukk"))
+    let response = alert.runModal()
+    if canRetry, response == .alertFirstButtonReturn {
+      if retry() { AppCore.stateChanged() }
+    } else if response == (canRetry ? .alertSecondButtonReturn : .alertFirstButtonReturn) {
+      NSWorkspace.shared.open(Paths.support)
+    }
+  }
+
+  /// All quit paths (also relaunch and updates) wait for the same recorder
+  /// drains. Never block main while speech work is returning to MainActor.
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if AppCore.quitting {
+      guard !busy else { return .terminateCancel }
+      return confirmSaved() ? .terminateNow : .terminateCancel
+    }
+    AppCore.quitting = true
+    Notepad.shared.saveNow()
+    if #available(macOS 26.0, *) {
+      let state = GlassState.shared
+      state.player.stop()
+      if state.recording { state.stopAndTranscribe(.shared) }
+      if state.preparing { state.discard() }
+    }
+    Dictation.shared.finishForQuit()
+    if MeetingRecorder.shared.isRecording && !MeetingRecorder.shared.finishing {
+      MeetingRecorder.shared.halt()
+    }
+    if !busy { return confirmSaved() ? .terminateNow : .terminateCancel }
+    // A relaunch can arrive on DispatchQueue.main. AppKit's terminateLater
+    // would nest a modal loop there, preventing the final MainActor callback.
+    // Leave the queue, then request termination once more when drained.
+    waitForDrain(sender)
+    return .terminateCancel
+  }
+
+  private func waitForDrain(_ sender: NSApplication) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [self] in
+      guard AppCore.quitting else { return }
+      if busy { waitForDrain(sender) }
+      else { sender.terminate(nil) }
+    }
+  }
+
+  private var busy: Bool {
+    if #available(macOS 26.0, *), GlassState.shared.working || AppModel.shared.busy != nil { return true }
+    return MeetingRecorder.shared.isRecording || Dictation.shared.hasWork || Meetings.summarizingID != nil
+  }
+
+  private func confirmSaved() -> Bool {
+    RecordingStore.flush()
+    if #available(macOS 26.0, *), !GlassState.shared.confirmQuit() {
+      AppCore.quitting = false
+      AppCore.restartQuietly = nil
+      return false
+    }
+    while true {
+      let saved = [Notepad.shared.flush(), Store.history.flush(), Store.statistics.flush(), Store.meetings.flush()]
+      if saved.allSatisfy({ $0 }) { return true }
+      let alert = NSAlert()
+      alert.messageText = t("Noe er ikke lagret")
+      alert.informativeText = t("Avslutter du nå, mister du endringene som bare finnes i minnet.")
+      alert.addButton(withTitle: t("Prøv igjen"))
+      alert.addButton(withTitle: t("Avbryt"))
+      alert.addButton(withTitle: t("Avslutt uten å lagre"))
+      switch alert.runModal() {
+      case .alertFirstButtonReturn: continue
+      case .alertThirdButtonReturn: return true
+      default:
+        AppCore.quitting = false
+        AppCore.restartQuietly = nil
+        return false
+      }
+    }
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
+    Notepad.shared.saveNow()
+    RecordingStore.flush()
     SpeechEngine.shared.cancel()
     Dictation.shared.shutDown()
     // The model must be released before the process exits, or Metal blocks the shutdown.
     SpeechEngine.shared.shutDown()
+    AppCore.restartIfRequested()
   }
 
   // MARK: The menu
@@ -339,12 +434,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     redoItem.keyEquivalentModifierMask = [.command, .shift]
     editMenu.addItem(.separator())
     editMenu.addItem(withTitle: t("Klipp ut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-    editMenu.addItem(withTitle: t("Kopier"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    let copyItem = editMenu.addItem(withTitle: t("Kopier"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
     editMenu.addItem(withTitle: t("Lim inn"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
     editMenu.addItem(withTitle: t("Merk alt"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     let editItem = NSMenuItem()
     editItem.submenu = editMenu
     primary.addItem(editItem)
+
+    if #available(macOS 26.0, *) {
+      GlassMenu.shared.install(in: primary, copyItem: copyItem)
+    }
 
     let win = NSMenu(title: t("Vindu"))
     win.addItem(withTitle: t("Minimer"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
@@ -384,8 +483,8 @@ if !Tests.execute(arguments) {
   let appDelegate = AppDelegate()
   app.delegate = appDelegate
   app.setActivationPolicy(.accessory)
-  // Fonem is always dark. SwiftUI is told so in RootView, but pop-up menus follow the app: on a Mac in
-  // light mode they were drawn with black text on the dark window.
-  app.appearance = NSAppearance(named: .darkAqua)
+  // Older windows use white labels on dark backgrounds. The Glass workspace
+  // follows the system unless the user chooses a specific appearance.
+  if #unavailable(macOS 26.0) { app.appearance = NSAppearance(named: .darkAqua) }
   app.run()
 }

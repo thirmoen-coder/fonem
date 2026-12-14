@@ -55,23 +55,42 @@ ditto -x -k "$TMP/Fonem.zip" "$TMP/ut" || feil "Could not unpack the download." 
 codesign --verify --deep --strict "$TMP/ut/Fonem.app" 2>/dev/null \
   || feil "The app's signature did not check out." "Paste the line again."
 
-# Quit a running Fonem before it is replaced.
-if [[ "$MAL" == "/Applications" ]] && pgrep -x Fonem >/dev/null; then
-  print "▸ Quitting the Fonem that is running"
-  osascript -e 'quit app "Fonem"' >/dev/null 2>&1 || true
-  for i in {1..40}; do pgrep -x Fonem >/dev/null || break; sleep 0.25; done
-fi
-
-# Without permission to write to /Applications, use the Applications folder in your home folder.
+# Copy and verify on the destination volume before touching a working app.
 if [[ ! -w "$MAL" ]]; then
   MAL="$HOME/Applications"
   mkdir -p "$MAL"
 fi
-
+STAGE="$(mktemp -d "$MAL/.fonem-install.XXXXXXXX")" || feil "Could not write to $MAL."
+APP="$MAL/Fonem.app"
+OLD="$STAGE/previous"
+cleanup() {
+  if [[ -d "$OLD" && ! -e "$APP" ]]; then
+    mv "$OLD" "$APP" || print -u2 "The previous Fonem is still at $OLD. Move it back to $APP."
+  fi
+  # A failed restore must never delete the only working copy.
+  if [[ ! -e "$OLD" || "$INSTALLED" == 1 ]]; then rm -rf "$STAGE"; fi
+  rm -rf "$TMP"
+}
+INSTALLED=0
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
 print "▸ Putting Fonem in $MAL"
-rm -rf "$MAL/Fonem.app" 2>/dev/null \
-  || feil "Could not replace the old Fonem in $MAL." "Drag Fonem from Applications to the Trash, then paste the line again."
-ditto "$TMP/ut/Fonem.app" "$MAL/Fonem.app" || feil "Could not copy Fonem to $MAL."
+ditto "$TMP/ut/Fonem.app" "$STAGE/Fonem.app" || feil "Could not copy Fonem to $MAL."
+codesign --verify --deep --strict "$STAGE/Fonem.app" 2>/dev/null || feil "The copied app did not pass verification."
+
+if [[ "$MAL" == "/Applications" || "$MAL" == "$HOME/Applications" ]] && pgrep -x Fonem >/dev/null; then
+  print "▸ Quitting the Fonem that is running"
+  osascript -e 'quit app "Fonem"' >/dev/null 2>&1 || true
+  for i in {1..80}; do pgrep -x Fonem >/dev/null || break; sleep 0.25; done
+  if pgrep -x Fonem >/dev/null; then feil "Fonem is still running." "Finish saving and quit Fonem, then try again."; fi
+fi
+
+if [[ -e "$APP" ]]; then
+  [[ -d "$APP" && ! -L "$APP" ]] || feil "Check the existing item at $APP."
+  mv "$APP" "$OLD" || feil "Could not move the old Fonem in $MAL."
+fi
+mv "$STAGE/Fonem.app" "$APP" || feil "Could not put the new Fonem in place."
+INSTALLED=1
 
 [[ -n "${FONEM_IKKE_APNE:-}" ]] || open "$MAL/Fonem.app"
 print ""

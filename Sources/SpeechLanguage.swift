@@ -5,8 +5,8 @@ import NaturalLanguage
 //  The languages you can dictate in.
 //
 //  The speech model (Whisper) knows a hundred languages. The Norwegian
-//  models from the National Library of Norway are best at Norwegian; the
-//  multilingual one handles the rest.
+//  models handle Norwegian, Edda handles Danish and KB-Whisper handles
+//  Swedish. Multilingual models also support automatic detection.
 //
 //  The cleanup rules (filler words, small words, the instructions for the language model
 //  on the Mac) are written for Norwegian and English. In other languages
@@ -77,24 +77,50 @@ enum SpeechLanguage {
     }
   }
 
-  /// The model that suits the language: the National Library's for Norwegian, the multilingual one for everything else.
-  static func recommendedModel(_ code: String) -> String { isNorwegian(code) ? "nb-large-q5" : "turbo-q5" }
+  /// These two fine-tunes only support their own language. Never use them for
+  /// automatic detection or as the Norwegian model's English-language helper.
+  static let specialists = ["da": "da-edda-q5", "sv": "sv-kb-q5"]
 
-  /// The model to use when another language is chosen. A Norwegian model cannot do other languages well, so it gives way
-  /// to the multilingual one, and comes back with Norwegian. Only models that are downloaded are chosen.
-  static func model(for code: String, after old: String, current: String, isInstalled: (ModelInfo) -> Bool) -> String {
-    guard let selected = ModelCatalog.find(current) else { return current }
-    if isNorwegian(code) {
-      if selected.norwegian || isNorwegian(old) { return current }
-      let best = ModelCatalog.all.filter { $0.norwegian && isInstalled($0) }
-      return (best.first { $0.id == recommendedModel(code) } ?? best.first)?.id ?? current
-    }
-    guard selected.norwegian, let m = ModelCatalog.find(recommendedModel(code)), isInstalled(m) else { return current }
-    return m.id
+  static func specialistLanguage(_ id: String) -> String? {
+    specialists.first(where: { $0.value == id })?.key
   }
 
-  /// True when the language needs another model than the one in use: a Norwegian model, and speech in another language.
-  static func needsOtherModel(_ code: String, _ model: String) -> Bool { !isNorwegian(code) && ModelCatalog.find(model)?.norwegian == true }
+  static func recommendedModel(_ code: String) -> String {
+    specialists[code] ?? (isNorwegian(code) ? "nb-large-q5" : "turbo-q5")
+  }
+
+  /// A saved region tag can come from an older client. Unknown tags must not force Norwegian.
+  static func normalized(_ code: String) -> String {
+    let tag = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return isValid(tag) ? tag : self.code(for: tag)
+  }
+
+  // No ModelCatalog lookup during settings decoding: localized names depend on Store.settings.
+  static func multilingual(_ id: String) -> Bool { id == "turbo-q5" || id == "large-v3-q5" }
+
+  /// NB can translate foreign speech into Norwegian even with translate=false.
+  /// A missing multilingual model is still the user's choice. Show the download
+  /// action for that model rather than silently substituting another one.
+  static func compatibleModel(_ current: String, for code: String) -> String {
+    if multilingual(current) || specialists[code] == current { return current }
+    if isNorwegian(code), current.hasPrefix("nb-") { return current }
+    return recommendedModel(code)
+  }
+
+  static func model(for code: String, after old: String, current: String, isInstalled: (ModelInfo) -> Bool) -> String {
+    guard isNorwegian(code) else { return compatibleModel(current, for: code) }
+    let selected = ModelCatalog.find(current)
+    if let selected, isInstalled(selected), selected.norwegian || (isNorwegian(old) && multilingual(current)) { return current }
+    let best = ModelCatalog.all.filter { $0.norwegian && isInstalled($0) }
+    if let local = best.first(where: { $0.id == recommendedModel(code) }) ?? best.first { return local.id }
+    if let selected, multilingual(current), isInstalled(selected) { return current }
+    if let local = ModelCatalog.all.first(where: { multilingual($0.id) && isInstalled($0) }) { return local.id }
+    return recommendedModel(code)
+  }
+
+  static func needsOtherModel(_ code: String, _ model: String) -> Bool {
+    compatibleModel(model, for: code) != model
+  }
 
   /// The languages at the top of the list: the Mac's language, English, and Norwegian when the app or the Mac is Norwegian.
   static var atStart: [String] {
@@ -109,6 +135,8 @@ enum SpeechLanguage {
       appendPart(systemLanguage)
       appendPart("en")
     }
+    appendPart("da")
+    appendPart("sv")
     return out
   }
 
@@ -152,21 +180,16 @@ enum SpeechLanguage {
     return language.rawValue
   }
 
-  /// The language the cleanup rules should follow: the chosen one, or with “auto” the one the speech model recognized.
-  /// Norwegian, Danish and English are still told apart by the text, since the model often mixes up the first two.
+  /// Never send detected Danish through Norwegian rewriting. A short or inconclusive
+  /// auto result is not evidence of the language of the Mac's interface.
   static func forRules(_ chosen: String, heard: String?) -> String {
-    guard chosen == auto, let heard, codes.contains(heard), !["no", "nn", "da", "en"].contains(heard) else { return chosen }
+    guard chosen == auto, let heard, codes.contains(heard) else { return chosen }
     return heard
   }
 
-  /// Do the Norwegian and English word lists (filler words, repeated small words) apply to this text?
-  /// With “auto” the text decides: Norwegian, Danish (Bokmål is often read as Danish) and English get them.
   static func hasWordLists(_ language: String, text: String) -> Bool {
-    if isNorwegian(language) || language == "en" { return true }
-    guard language == auto else { return false }
-    // Too short to tell. «Um» and «em» are ordinary words in German and Portuguese, so it depends on the Mac.
-    guard let g = guess(text) else { return Localization.isNorwegian || isNorwegian(systemLanguage) || systemLanguage == "en" }
-    return ["nb", "nn", "no", "da", "en"].contains(g)
+    if language == auto { return ["nb", "nn", "no", "en"].contains(guess(text) ?? "") }
+    return isNorwegian(language) || language == "en"
   }
 
   enum Instruction { case norwegian, english, noChange }
@@ -179,8 +202,7 @@ enum SpeechLanguage {
     guard language == auto else { return .noChange }
     switch guess(text) {
     case "en": return .english
-    case "nb", "nn", "no", "da": return .norwegian
-    case nil: return Localization.isNorwegian ? .norwegian : .english
+    case "nb", "nn", "no": return .norwegian
     default: return .noChange
     }
   }

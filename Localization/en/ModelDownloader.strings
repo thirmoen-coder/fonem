@@ -2,6 +2,6 @@
 
 /* Feil når en talemodell lastes ned */
 "Tjeneren svarte {1}. Prøv igjen senere." = "The server responded with {1}. Try again later.";
-"Nedlastingen ble ikke hel. Prøv igjen." = "The download was incomplete. Try again.";
+"Modellfilen bestod ikke kontrollen. Prøv å laste den ned på nytt." = "The model file failed verification. Try downloading it again.";
 "Kunne ikke lagre modellen: {1}" = "Couldn’t save the model: {1}";
 "Nedlastingen stoppet: {1}" = "The download stopped: {1}";

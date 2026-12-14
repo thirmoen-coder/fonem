@@ -29,10 +29,19 @@ struct RootView: View {
   @ObservedObject var feedback: FeedbackForm = AppModel.shared.feedbackForm
   @ObservedObject var updates = Updates.shared
 
+  private var usesGlass: Bool {
+    if #available(macOS 26.0, *) { return m.i.onboardingDone && !m.forceOnboarding }
+    return false
+  }
+
   var body: some View {
     Group {
       if m.i.onboardingDone && !m.forceOnboarding {
-        Shell(m: m)
+        if #available(macOS 26.0, *) {
+          GlassShell(m: m, state: .shared)
+        } else {
+          Shell(m: m)
+        }
       } else {
         // The ones who get stuck here are the ones who need to say so.
         Onboarding(m: m)
@@ -43,17 +52,17 @@ struct RootView: View {
           }
       }
     }
-    .sheet(isPresented: $feedback.isPresented) { FeedbackFormView(m: m, s: feedback) }
-    .sheet(isPresented: $updates.isPresented) { UpdateView(u: updates) }
+    .sheet(isPresented: $feedback.isPresented) { FeedbackFormView(m: m, s: feedback).preferredColorScheme(.dark) }
+    .sheet(isPresented: $updates.isPresented) { UpdateView(u: updates).preferredColorScheme(.dark) }
     .overlay(alignment: .bottom) {
-      if let b = m.notice {
+      if !usesGlass, let b = m.notice {
         NoticeView(notice: b)
           .id(b.id)
           .transition(.move(edge: .bottom).combined(with: .opacity))
       }
     }
     .tint(Palette.accent)
-    .preferredColorScheme(.dark)
+    .preferredColorScheme(usesGlass ? nil : .dark)
   }
 }
 

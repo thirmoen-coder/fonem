@@ -43,12 +43,14 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
   }
 
   func cancel() {
-    task?.cancel()
-    done(failure: nil)
+    guard let task else { return }
+    task.cancel()
+    done(task, failure: nil)
   }
 
-  private func done(failure f: String?) {
+  private func done(_ completed: URLSessionTask, failure f: String?) {
     DispatchQueue.main.async {
+      guard completed === self.task else { return }
       self.session?.finishTasksAndInvalidate()
       self.session = nil
       self.task = nil
@@ -63,6 +65,7 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
     guard totalBytesExpectedToWrite > 0 else { return }
     let new = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
     DispatchQueue.main.async {
+      guard downloadTask === self.task else { return }
       self.progress = new
       if Date().timeIntervalSince(self.lastReported) > 0.2 {
         self.lastReported = Date()
@@ -73,30 +76,34 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
 
   func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
     // The file must be moved before this function returns — the system deletes it afterwards.
-    let id = DispatchQueue.main.sync { self.active }
+    let id = DispatchQueue.main.sync { self.task === downloadTask ? self.active : nil }
     guard let id, let m = ModelCatalog.find(id) else { return }
     if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-      done(failure: t("Tjeneren svarte \(http.statusCode). Prøv igjen senere."))
+      done(downloadTask, failure: t("Tjeneren svarte \(http.statusCode). Prøv igjen senere."))
       return
     }
     let template = ModelCatalog.path(m)
     do {
-      let size = (try FileManager.default.attributesOfItem(atPath: location.path)[.size] as? NSNumber)?.int64Value ?? 0
-      guard size > Int64(m.megabyte) * 900_000 else {
-        done(failure: t("Nedlastingen ble ikke hel. Prøv igjen."))
+      guard ModelCatalog.usableFile(location, for: m) else {
+        done(downloadTask, failure: t("Modellfilen bestod ikke kontrollen. Prøv å laste den ned på nytt."))
         return
       }
-      if FileManager.default.fileExists(atPath: template.path) { try FileManager.default.removeItem(at: template) }
-      try FileManager.default.moveItem(at: location, to: template)
-      done(failure: nil)
+      // Cancellation or a different download may have won while hashing.
+      guard DispatchQueue.main.sync(execute: { self.task === downloadTask && downloadTask.state != .canceling }) else { return }
+      if FileManager.default.fileExists(atPath: template.path) {
+        _ = try FileManager.default.replaceItemAt(template, withItemAt: location)
+      } else {
+        try FileManager.default.moveItem(at: location, to: template)
+      }
+      done(downloadTask, failure: nil)
     } catch {
-      done(failure: t("Kunne ikke lagre modellen: \(error.localizedDescription)"))
+      done(downloadTask, failure: t("Kunne ikke lagre modellen: \(error.localizedDescription)"))
     }
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     guard let error else { return }
     if (error as NSError).code == NSURLErrorCancelled { return }
-    done(failure: t("Nedlastingen stoppet: \(error.localizedDescription)"))
+    done(task, failure: t("Nedlastingen stoppet: \(error.localizedDescription)"))
   }
 }

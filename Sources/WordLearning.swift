@@ -182,7 +182,7 @@ enum WordLearning {
     guard let r = suggestion else { return }
     suggestion = nil
     let replace = alsoReplaces(r)
-    Store.dictionary.modify { append(r, i: &$0, replace: replace) }
+    guard Store.dictionary.commit({ append(r, i: &$0, replace: replace) }) else { return }
     AppModel.shared.refresh()
     Dictation.shared.showCard(Card(heading: t("«\(r.correct)» ligger i ordboka"), seconds: 2.4))
   }

@@ -10,3 +10,7 @@
 "Talemodellen «{1}» er ikke lastet ned." = "The speech model “{1}” isn’t downloaded.";
 "Kunne ikke laste talemodellen «{1}»." = "Couldn’t load the speech model “{1}”.";
 "Transkriberingen feilet (kode {1})." = "Transcription failed (code {1}).";
+"Kontrollen av «{1}» feilet. Last ned modellen på nytt." = "Verification of “{1}” failed. Download the model again.";
+"Valgfri flerspråklig modell. Kan gi færre feil i noen språk, men bruker mer plass og regnekraft enn Turbo." = "Optional multilingual model. May reduce errors in some languages, but uses more storage and computing power than Turbo.";
+"Trent på dansk tale av Danish Foundation Models. For dansk diktering og møter." = "Trained on Danish speech by Danish Foundation Models. For Danish dictation and meetings.";
+"Svensk talemodell fra Kungliga biblioteket i Sverige. For svensk diktering og møter." = "Swedish speech model from the National Library of Sweden. For Swedish dictation and meetings.";

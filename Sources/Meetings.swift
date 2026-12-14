@@ -206,6 +206,7 @@ final class MeetingRecorder: @unchecked Sendable {
     var lastText = ""
     // Used only while transcribing, one chunk at a time: the end of the previous chunk, and the line it became.
     var lastRaw = ""
+    var lastLanguage: String?
     var lastAudio: [Float] = []
     var lastEnd = 0
     var lastLine = ""
@@ -254,7 +255,7 @@ final class MeetingRecorder: @unchecked Sendable {
   /// Starts a meeting note. Called on the main thread.
   @discardableResult
   func start(app: String, fromCall: Bool = false) -> Bool {
-    guard !isRecording else { return false }
+    guard !AppCore.quitting, !isRecording else { return false }
     let i = Store.settings.value
     guard Permissions.hasMicrophone || microphone.testAudio != nil else {
       Dictation.shared.showCard(Card(kind: .failure, heading: t("Fonem har ikke tilgang til mikrofonen"), text: t("Slå den på i Systeminnstillinger."), button: t("Åpne"), handling: "apne-mikrofon", seconds: 7))
@@ -265,7 +266,7 @@ final class MeetingRecorder: @unchecked Sendable {
       return false
     }
     let note = MeetingNote(app: app)
-    Store.meetings.modify { $0.insert(note, at: 0) }
+    guard Store.meetings.commit({ $0.insert(note, at: 0) }) else { return false }
     lock.lock()
     _id = note.id
     _started = Date()
@@ -418,9 +419,10 @@ final class MeetingRecorder: @unchecked Sendable {
     s.lastRaw = ""
     let dictionary = Store.dictionary.value
     var heard: String?
+    var spokenClosing: String?
     func transcribe(_ audio: [Float], lead: Int, previous: String) async -> Transcription? {
       try? await SpeechEngine.shared.transcribeAsync(
-        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: dictionary, previous: previous, language: i.language), support: LanguageBlend.support(for: i), lead: lead, canCancel: false)
+        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: dictionary, previous: previous, language: i.language), support: LanguageBlend.support(for: i), lead: lead, previousLanguage: s.lastLanguage, canCancel: false)
     }
     var raw: String?
     var finished: String?
@@ -428,7 +430,9 @@ final class MeetingRecorder: @unchecked Sendable {
       let seconds = Double(lead.count) / Double(SpeechEngine.rate)
       guard let t = await transcribe(lead + audio, lead: lead.count, previous: Stitcher.withoutTail(lastRaw, seconds: seconds)), t.hasSpeech else { return }
       heard = t.language
-      if let joined = Stitcher.join(lastRaw, Cleanup.withoutInventedEnd(t.text), seconds: seconds) {
+      if t.skippedLead {
+        raw = t.text
+      } else if let joined = Stitcher.join(lastRaw, Cleanup.withoutInventedEnd(t.text), seconds: seconds) {
         let (first, rest) = Stitcher.divide(joined, after: lastRaw)
         finished = first
         raw = rest
@@ -438,10 +442,12 @@ final class MeetingRecorder: @unchecked Sendable {
       guard let t = await transcribe(audio, lead: 0, previous: isLast(s)), t.hasSpeech else { return }
       heard = t.language
       raw = t.text
+      spokenClosing = t.spokenClosing
     }
     // A meeting note is a record of what was said: only light cleanup, never rewriting.
     var o = CleanupConfig(i, category: .other)
     o.language = SpeechLanguage.forRules(i.language, heard: heard)
+    o.spokenClosing = spokenClosing
     if o.level == .smart { o.level = .light }
     o.snippets = []
     o.paragraphs = false
@@ -450,6 +456,7 @@ final class MeetingRecorder: @unchecked Sendable {
     let text = Cleanup.finish(await Cleanup.cleanChunk(raw ?? "", o), o)
     let finishedText: String? = if let finished { Cleanup.finish(await Cleanup.cleanChunk(finished, o), o) } else { nil }
     let end = t0 + Double(audio.count) / Double(SpeechEngine.rate)
+    s.lastLanguage = heard
     s.lastAudio = audio
     s.lastEnd = start + audio.count
     s.lastRaw = text.isEmpty ? finished ?? "" : raw ?? ""
@@ -460,7 +467,7 @@ final class MeetingRecorder: @unchecked Sendable {
       setLastText(s, text)
     }
     guard !text.isEmpty || finishedText?.isEmpty == false else { return }
-    Store.meetings.modify { list in
+    Store.meetings.commit(keepingDraft: true) { list in
       guard let n = list.firstIndex(where: { $0.id == note }) else { return }
       if let finishedText, !finishedText.isEmpty, let k = list[n].lines.firstIndex(where: { $0.id == earlier }) {
         list[n].lines[k].text = finishedText
@@ -531,22 +538,24 @@ final class MeetingRecorder: @unchecked Sendable {
         await isLast?.value
         guard let self else { return }
         var note: MeetingNote?
-        Store.meetings.modify { list in
+        let saved = Store.meetings.commit(keepingDraft: true) { list in
           guard let n = list.firstIndex(where: { $0.id == id }) else { return }
           list[n].done = true
           list[n].seconds = duration
           if list[n].lines.isEmpty { list.remove(at: n) } else { note = list[n] }
         }
-        self.reset()
         let finishedNote = note
         await MainActor.run {
+          self.reset()
+          self.onChanged?()
+          guard saved else { done?(nil); return }
+          done?(finishedNote)
+          guard !AppCore.quitting else { return }
           if finishedNote != nil {
             Dictation.shared.showCard(Card(heading: t("Møtenotatet er lagret"), text: t("Du finner det under Møter i Fonem."), button: t("Åpne"), handling: "apne-moter", seconds: 7))
           } else {
             Dictation.shared.showCard(Card(kind: .hint, heading: t("Ingen tale i møtet"), text: t("Notatet ble ikke lagret."), seconds: 4))
           }
-          self.onChanged?()
-          done?(finishedNote)
           if let n = finishedNote { Meetings.summarize(n) }
         }
       }
@@ -609,15 +618,17 @@ enum Meetings {
     let language = Store.settings.value.language
     Task.detached(priority: .utility) {
       let s = await MeetingSummary.lag(n, language: language)
+      var saved = false
       if let s, !s.isEmpty {
-        Store.meetings.modify { list in
+        saved = Store.meetings.commit(keepingDraft: true) { list in
           if let i = list.firstIndex(where: { $0.id == n.id }) { list[i].summary = s }
         }
       }
+      let success = saved
       await MainActor.run {
         summarizingID = nil
         onSummary?()
-        done?(s?.isEmpty == false)
+        done?(success)
       }
     }
   }

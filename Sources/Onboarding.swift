@@ -58,7 +58,15 @@ struct Onboarding: View {
             .controlSize(.large)
         }
         if isLast {
-          Button(t("Ferdig")) { m.onboardingDone() }
+          let missingAccess = m.missingMicrophone || !m.accessibility
+          if missingAccess || !m.modelReady {
+            Button(t("Åpne uten diktering")) { m.onboardingDone() }.capsuleButton().controlSize(.large)
+          }
+          Button(missingAccess ? t("Gi tilgang") : !m.modelReady ? t("Velg talemodell") : t("Ferdig")) {
+            if missingAccess { ga(to: 1) }
+            else if !m.modelReady { ga(to: 2) }
+            else { m.onboardingDone() }
+          }
             .keyboardShortcut(.defaultAction)
             .capsuleButton(prominent: true)
             .controlSize(.large)
@@ -157,7 +165,7 @@ struct WelcomeStep: View {
       ("lock.fill", t("Alt skjer på Macen"), t("Lyden forlater aldri maskinen. Ingen konto, ingen sky, ingen kostnad.")),
       norwegian
         ? ("waveform", t("Trent på norsk"), t("Modellen fra Nasjonalbiblioteket forstår dialekter, navn og fagord."))
-        : ("waveform", t("Forstår språket ditt"), t("Talemodellen kjenner 99 språk, fra engelsk til japansk.")),
+        : ("waveform", t("Forstår språket ditt"), t("Velg talespråk eller la Fonem kjenne det igjen automatisk.")),
       ("wand.and.sparkles", t("Ryddet tekst"), t("Nøling og fyllord tas bort, og tonen tilpasses appen du skriver i.")),
     ]
   }

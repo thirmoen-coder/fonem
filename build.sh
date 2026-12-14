@@ -33,7 +33,7 @@ cd "${0:A:h}"
 
 NAME="Fonem"
 BUNDLE_ID="app.fonem.Fonem"
-VERSION="1.2.1"
+VERSION="1.3.0"
 BUILD_NUMBER="$(date +%Y%m%d%H%M)"
 MIN_MACOS="15.0"
 # Built with the tools from macOS 26 or later, which know Liquid Glass and the language model in macOS.
@@ -115,7 +115,7 @@ rm -rf "$APP/Contents/Frameworks/whisper.framework/Versions/A/Headers" "$APP/Con
 python3 Tools/l10n-lint.py --build "$APP/Contents/Resources/en.strings"
 plutil -lint -s "$APP/Contents/Resources/en.strings"
 
-cp Resources/ggml-silero-v6.2.0.bin "$APP/Contents/Resources/"
+cp Resources/ggml-silero-v6.2.0.bin Resources/Ink.metal "$APP/Contents/Resources/"
 # The licenses of what the app builds on are included in the bundle.
 cp NOTICE.md "$APP/Contents/Resources/Licenses.txt"
 cp Resources/bak-*.jpg "$APP/Contents/Resources/"

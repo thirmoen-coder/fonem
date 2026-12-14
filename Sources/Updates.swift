@@ -258,13 +258,21 @@ final class Updates: ObservableObject {
     let stage = folder.appendingPathComponent(".fonem-oppdatering-\(UUID().uuidString)", isDirectory: true)
     let staged = stage.appendingPathComponent("Fonem.app", isDirectory: true)
     let old = stage.appendingPathComponent("gammel", isDirectory: true)
-    defer { try? files.removeItem(at: stage) }
+    var installed = false
+    defer {
+      if installed || !files.fileExists(atPath: old.path) {
+        try? files.removeItem(at: stage)
+      } else {
+        log("Restore failed. The previous app is at \(old.path)")
+      }
+    }
     do {
       try files.createDirectory(at: stage, withIntermediateDirectories: true)
       guard run("/usr/bin/ditto", [new.path, staged.path]).ok, run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path]).ok else { throw Failure.place }
       try files.moveItem(at: app, to: old)
       do {
         try files.moveItem(at: staged, to: app)
+        installed = true
       } catch {
         try files.moveItem(at: old, to: app)
         throw error

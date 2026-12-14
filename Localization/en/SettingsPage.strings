@@ -11,7 +11,7 @@
 "Slette all historikk?" = "Delete all history?";
 "Slett alt" = "Delete all";
 "Slett alt, og nullstill tallene under Innsikt" = "Delete all, and reset the numbers under Insights";
-"Alle tekster og opptak fjernes fra Macen. Det kan ikke angres." = "All text and recordings are removed from this Mac. This can’t be undone.";
+"Dikteringer og lydopptak fjernes fra Macen. Møter og notatblokken beholdes. Det kan ikke angres." = "Dictations and recordings will be removed from this Mac. Meetings and notepad text are kept. This cannot be undone.";
 
 /* Generelt: hurtigtast */
 "Trykk tasten, kombinasjonen eller museknappen …" = "Press the key, combination, or mouse button…";
@@ -23,9 +23,7 @@
 "Velg egen …" = "Choose your own…";
 
 /* Generelt: språk og engelske ord */
-"Modellen kan bare norsk" = "This model only knows Norwegian";
-"Bytt til {1} for å snakke andre språk. {2}, lastes ned én gang og kjører uten nett." = "Switch to {1} to speak other languages. {2}, downloaded once, runs offline.";
-"Bytt" = "Switch";
+"Bruk Turbo" = "Use Turbo";
 "Språket du snakker når du dikterer." = "The language you speak when you dictate.";
 "Sier du «landing page» eller «checkout» midt i en norsk setning, skrives det på engelsk. En flerspråklig modell hører på det samme opptaket. De norske ordene dine endres aldri." = "If you say “landing page” or “checkout” in the middle of a Norwegian sentence, it’s written in English. A multilingual model listens to the same recording. Your Norwegian words are never changed.";
 "Skriver engelske ord riktig midt i norske setninger. Krever {1}, {2}. Lastes ned én gang og kjører uten nett." = "Writes English words correctly in the middle of Norwegian sentences. Requires {1}, {2}. Downloaded once and runs offline.";
@@ -132,7 +130,6 @@
 "Bruk" = "Use";
 "Slett {1} fra Macen" = "Delete {1} from this Mac";
 "Nedlastingen stoppet" = "The download stopped";
-"Modellene lastes ned én gang fra Hugging Face og kjører deretter helt uten nett. NB-Whisper er laget av Nasjonalbiblioteket." = "The models are downloaded once from Hugging Face and then run entirely offline. NB-Whisper is made by the National Library of Norway.";
 "Minne" = "Memory";
 "Slipp modellen når Fonem ikke brukes" = "Release the model when Fonem isn’t in use";
 "Modellene opptar én til to gigabyte minne. Første diktering etter en pause tar da et par sekunder ekstra." = "The models take up one to two gigabytes of memory. The first dictation after a break then takes a couple of seconds longer.";
@@ -183,3 +180,9 @@
 "Står bryteren på uten at det virker? Da husker macOS en eldre utgave av Fonem. Trykk Rett opp, og slå den på igjen." = "Is the switch on but nothing happens? macOS remembers an older version of Fonem. Press Fix, then turn it on again.";
 "Rett opp" = "Fix";
 "Slå på" = "Turn on";
+"Talemodellen mangler" = "Speech model required";
+"Last ned {1} ({2}) eller velg en annen modell under Modell." = "Download {1} ({2}) or choose a different model under Model.";
+"Anbefalt for {1}" = "Recommended for {1}";
+"{1} er trent på dette språket. Den bruker {2} på Macen." = "{1} is trained on this language. It uses {2} on your Mac.";
+"Bytt til {1}" = "Switch to {1}";
+"Velg Edda for dansk og KB-Whisper for svensk. Med automatisk språkvalg kan Fonem bruke disse modellene når de er lastet ned og språket er tydelig. Modellene hentes fra Hugging Face og kjører lokalt." = "Choose Edda for Danish and KB-Whisper for Swedish. Automatic detection can use these models when they are downloaded and the language is clear. Models are downloaded from Hugging Face and run locally.";

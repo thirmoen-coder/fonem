@@ -59,3 +59,6 @@
 "God morgen" = "Good morning";
 "Hei" = "Hi";
 "God kveld" = "Good evening";
+"Kunne ikke fjerne alle opptakene." = "Could not remove all recordings.";
+"Ordet finnes allerede i ordboka." = "The word is already in your dictionary.";
+"Velg norsk som talespråk før du bruker en norsk modell." = "Select Norwegian as your spoken language before using a Norwegian model.";

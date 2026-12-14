@@ -18,6 +18,9 @@ struct FocusInfo {
   var before: String? = nil       // the text right before the cursor
   var after: String? = nil       // the text right after
   var selectedText: String? = nil
+  var field: AXUIElement?
+  var pid: pid_t?
+  var caret: Int?
   var isSecureField = false        // password field — do not touch
   var notepad = false         // Fonem's own notepad has the keyboard
 }
@@ -47,6 +50,8 @@ enum Paster {
         f.windowTitle = heading
       }
       if let field = element(axApp, kAXFocusedUIElementAttribute) {
+        f.field = field
+        f.pid = app.processIdentifier
         AXUIElementSetMessagingTimeout(field, 0.25)
         let role = text(field, kAXRoleAttribute) ?? ""
         let subrole = text(field, kAXSubroleAttribute) ?? ""
@@ -63,6 +68,7 @@ enum Paster {
           if AXValueGetValue(span as! AXValue, .cfRange, &r), let fullText = text(field, kAXValueAttribute) {
             let ns = fullText as NSString
             if r.location >= 0, r.location <= ns.length, r.location + r.length <= ns.length {
+              f.caret = r.location
               let start = max(0, r.location - 120)
               f.before = ns.substring(with: NSRange(location: start, length: r.location - start))
               let end = r.location + r.length
@@ -163,6 +169,18 @@ enum Paster {
 
   // MARK: Paste
 
+  /// Sending is opt-in. Require the same accessible field AND evidence that
+  /// the requested paste arrived at the original insertion point.
+  static func received(_ text: String, from old: FocusInfo, now new: FocusInfo) -> Bool {
+    guard !text.isEmpty, old.pid != nil, old.pid == new.pid,
+      old.isKnownTextField == true, new.isKnownTextField == true,
+      !old.isSecureField, !new.isSecureField, new.selectedText?.isEmpty != false,
+      let a = old.field, let b = new.field, CFEqual(a, b),
+      let start = old.caret, new.caret == start + text.utf16.count,
+      let before = new.before, !before.isEmpty, new.after == old.after else { return false }
+    return ((old.before ?? "") + text).hasSuffix(before)
+  }
+
   /// Pastes the text at the cursor. Returns false when there was nothing to paste into
   /// (the text is then left on the clipboard).
   @discardableResult
@@ -190,7 +208,16 @@ enum Paster {
 
     presses(keyCode(for: "v") ?? CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
     if pressEnter {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { presses(CGKeyCode(kVK_Return), flags: []) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+        guard !AppCore.quitting, !Dictation.shared.hasWork, Store.settings.value.pressEnter else { return }
+        guard pasteboard.changeCount == ourChangeCount, received(text, from: f, now: focus()),
+          NSWorkspace.shared.frontmostApplication?.processIdentifier == f.pid else {
+          Dictation.shared.showCard(Card(kind: .hint, heading: t("Enter ble ikke trykket"),
+            text: t("Sjekk tekstfeltet før du sender selv."), seconds: 5))
+          return
+        }
+        presses(CGKeyCode(kVK_Return), flags: [])
+      }
     }
 
     // Put back what was there — but only if nobody has copied anything new in the meantime.

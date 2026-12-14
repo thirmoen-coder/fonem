@@ -26,7 +26,7 @@ enum ModelCatalog {
       id: "nb-large-q5", name: "NB-Whisper Large",  // lang: ok
       details: t("Nasjonalbibliotekets norske modell. Best balanse mellom presisjon og fart."),
       fileName: "nb-whisper-large-q5_0.bin",
-      address: "https://huggingface.co/NbAiLab/nb-whisper-large/resolve/main/ggml-model-q5_0.bin",
+      address: "https://huggingface.co/NbAiLab/nb-whisper-large/resolve/8c6249fdeeb4dcd05e5735a4c39640607eb6e4ac/ggml-model-q5_0.bin",
       megabyte: 1081, norwegian: true, recommended: true),
     ModelInfo(
       id: "nb-large", name: "NB-Whisper Large (full)",  // lang: ok
@@ -41,22 +41,40 @@ enum ModelCatalog {
       address: "https://huggingface.co/NbAiLab/nb-whisper-medium/resolve/main/ggml-model-q5_0.bin",
       megabyte: 539, norwegian: true, recommended: false),
     ModelInfo(
+      id: "da-edda-q5", name: "Edda v0.2",  // lang: ok
+      details: t("Trent på dansk tale av Danish Foundation Models. For dansk diktering og møter."),
+      fileName: "edda-v0.2-q5_0.bin",
+      address: "https://huggingface.co/ladll/edda-v0.2-ggml/resolve/2c4aaee895dcd155adc9adcab9ed07be5b1eed8a/ggml-edda-v0.2-q5_0.bin",
+      megabyte: 574, norwegian: false, recommended: false),
+    ModelInfo(
+      id: "sv-kb-q5", name: "KB-Whisper Large",  // lang: ok
+      details: t("Svensk talemodell fra Kungliga biblioteket i Sverige. For svensk diktering og møter."),
+      fileName: "kb-whisper-large-q5_0.bin",
+      address: "https://huggingface.co/KBLab/kb-whisper-large/resolve/d5d5984b4d8f7c4847a8ea203f1976285fb28300/ggml-model-q5_0.bin",
+      megabyte: 1081, norwegian: false, recommended: false),
+    ModelInfo(
       id: "turbo-q5", name: "Whisper Large v3 Turbo",  // lang: ok
       details: t("OpenAIs flerspråklige modell. Velg denne for engelsk og andre språk."),
       fileName: "whisper-large-v3-turbo-q5_0.bin",
-      address: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+      address: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
       megabyte: 574, norwegian: false, recommended: false),
+    ModelInfo(
+      id: "large-v3-q5", name: "Whisper Large v3 Q5",  // lang: ok
+      details: t("Valgfri flerspråklig modell. Kan gi færre feil i noen språk, men bruker mer plass og regnekraft enn Turbo."),
+      fileName: "whisper-large-v3-q5_0.bin",
+      address: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-q5_0.bin",
+      megabyte: 1081, norwegian: false, recommended: false),
   ]
 
   static func find(_ id: String) -> ModelInfo? { all.first { $0.id == id } }
   static func path(_ m: ModelInfo) -> URL { Paths.models.appendingPathComponent(m.fileName) }
   static func isInstalled(_ m: ModelInfo) -> Bool {
-    guard let attr = try? FileManager.default.attributesOfItem(atPath: path(m).path),
-      let size = attr[.size] as? NSNumber
-    else { return false }
-    // An interrupted download is kept as a .del file, so a file with the right name is complete.
-    // Even so: a file under 90 % of the expected size is not usable.
-    return size.int64Value > Int64(m.megabyte) * 900_000
+    ModelIntegrity.accepts(path(m), for: m, verify: false)
+  }
+
+  /// Called on a background queue before installation or first use.
+  static func usableFile(_ url: URL, for m: ModelInfo) -> Bool {
+    ModelIntegrity.accepts(url, for: m, verify: true)
   }
   static var installedModels: [ModelInfo] { all.filter(isInstalled) }
 }
@@ -77,6 +95,12 @@ struct Transcription {
   var word: [EngineWord] = []
   /// The language the model recognized, when the choice was “auto”.
   var language: String? = nil
+  /// Decoder actually used, including local language-specific passes in Auto.
+  var decoder: String? = nil
+  /// A standalone closing phrase backed by speech detection, not just text matching.
+  var spokenClosing: String? = nil
+  /// The previous audio was excluded because a different language was detected.
+  var skippedLead = false
   /// What the main model wrote before the multilingual one had its say (nil when it was not used).
   var norwegianText: String? = nil
   /// What the multilingual model heard in the same audio.
@@ -86,12 +110,14 @@ struct Transcription {
 
 enum EngineError: Error, LocalizedError {
   case modelMissing(String)
+  case invalidModel(String)
   case loadFailed(String)
   case transcriptionFailed(Int32)
 
   var errorDescription: String? {
     switch self {
     case .modelMissing(let n): return t("Talemodellen «\(n)» er ikke lastet ned.")
+    case .invalidModel(let n): return t("Kontrollen av «\(n)» feilet. Last ned modellen på nytt.")
     case .loadFailed(let n): return t("Kunne ikke laste talemodellen «\(n)».")
     case .transcriptionFailed(let k): return t("Transkriberingen feilet (kode \(k)).")
     }
@@ -135,10 +161,10 @@ final class SpeechEngine: @unchecked Sendable {
   private func setStatus(_ id: String?) { statusLock.lock(); loadedNow = id; statusLock.unlock() }
 
   /// Like `transcribe`, but without blocking the calling thread.
-  func transcribeAsync(_ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil, lead: Int = 0, canCancel: Bool = true, complete: Bool = false) async throws -> Transcription {
+  func transcribeAsync(_ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil, lead: Int = 0, previousLanguage: String? = nil, canCancel: Bool = true, complete: Bool = false) async throws -> Transcription {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
-        do { continuation.resume(returning: try self.transcribe(audio, model: model, language: language, prompt: prompt, beams: beams, support: support, lead: lead, canCancel: canCancel, complete: complete)) }
+        do { continuation.resume(returning: try self.transcribe(audio, model: model, language: language, prompt: prompt, beams: beams, support: support, lead: lead, previousLanguage: previousLanguage, canCancel: canCancel, complete: complete)) }
         catch { continuation.resume(throwing: error) }
       }
     }
@@ -214,10 +240,12 @@ final class SpeechEngine: @unchecked Sendable {
   /// the Norwegian model got wrong are taken from it (see LanguageBlend).
   /// With `complete`, words the model skipped are found and put back in (see Omissions).
   func transcribe(
-    _ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil, lead: Int = 0, canCancel: Bool = true, complete: Bool = false
+    _ audio: [Float], model: String, language: String, prompt: String, beams: Int = 5, support: String? = nil, lead: Int = 0, previousLanguage: String? = nil, canCancel: Bool = true, complete: Bool = false
   ) throws -> Transcription {
     try ko.sync {
       let start = Date()
+      let language = SpeechLanguage.normalized(language)
+      let model = SpeechLanguage.compatibleModel(model, for: language)
       try ensureLoaded(model)
       lastUsed = Date()
       statusLock.lock()
@@ -230,12 +258,42 @@ final class SpeechEngine: @unchecked Sendable {
         Transcription(text: "", hasSpeech: false, isSilent: silent, audioSeconds: audioSec, elapsedSeconds: Date().timeIntervalSince(start))
       }
 
-      // The first `lead` samples have been transcribed before. If nothing was said after them, there is nothing new.
-      if lead > 0, lead < audio.count, speechOnly(Array(audio[lead...])) == nil { return isBlank(silent: true) }
-
-      // 1) Find the speech. Without speech the model must not be allowed to guess (it makes
-      //    up «Takk for at du så på» (Thanks for watching) from silence).
-      guard let speech = speechOnly(audio) else { return isBlank(silent: true) }
+      // Language detection must hear only new speech. The overlap may be longer
+      // than the new utterance. Reusing its language can translate either side.
+      guard let main = ctx else { return isBlank() }
+      var c = main
+      var detected: String?
+      var confidence: Float = 0
+      var independent: [Float]?
+      if lead > 0 {
+        guard lead < audio.count, let fresh = speechOnly(Array(audio[lead...])) else { return isBlank(silent: true) }
+        if language == SpeechLanguage.auto {
+          detected = detectLanguage(main, fresh, confidence: &confidence)
+          // Keep an established language on an ambiguous short tail. A clear
+          // switch still excludes the overlap, even on a short utterance.
+          if fresh.count < Self.rate * 2, confidence < 0.70,
+            let previousLanguage, SpeechLanguage.codes.contains(previousLanguage) {
+            detected = previousLanguage
+          }
+          if detected == nil || detected != previousLanguage { independent = fresh }
+          if cancelFlag.pointee { return isBlank() }
+        }
+      }
+      guard let speech = independent ?? speechOnly(audio) else { return isBlank(silent: true) }
+      // Detect on the multilingual model, never on a fine-tune. Only use a
+      // specialist if already downloaded. Keep the main model loaded across
+      // language changes and use the one auxiliary slot for the decoder.
+      if language == SpeechLanguage.auto {
+        if lead == 0, SpeechLanguage.specialists.values.contains(where: {
+          ModelCatalog.find($0).map(ModelCatalog.isInstalled) ?? false
+        }) {
+          detected = detectLanguage(main, speech, confidence: &confidence)
+        }
+        if cancelFlag.pointee { return isBlank() }
+        if confidence >= 0.70, let heard = detected, let id = SpeechLanguage.specialists[heard],
+          let dedicated = ensureSupport(id) { c = dedicated }
+      }
+      let decodeLanguage = detected ?? language
 
       // 2) The model wants at least one second.
       var input = speech
@@ -243,14 +301,32 @@ final class SpeechEngine: @unchecked Sendable {
       if input.count < minimum { input.append(contentsOf: [Float](repeating: 0, count: minimum - input.count)) }
 
       // 3) Run.
-      guard let c = ctx, var primary = try listen(c, input, language: language, prompt: prompt, beams: beams) else { return isBlank() }
-      let recognized = language == SpeechLanguage.auto ? whisper_lang_str(whisper_full_lang_id(c)).map { String(cString: $0) } : nil
+      func decode() throws -> Decode? {
+        try listen(c, input, language: decodeLanguage, prompt: prompt, beams: beams)
+      }
+      var decoded: Decode?
+      if c != main {
+        decoded = try? decode()
+        if cancelFlag.pointee { return isBlank() }
+        if decoded?.text.isEmpty != false { c = main }
+      }
+      if c == main { decoded = try decode() }
+      guard var primary = decoded else { return isBlank() }
+      let closing: String? = {
+        // A subtitle-like phrase alone is ambiguous. Require actual VAD, a single
+        // confident decode and no overlapping audio. Keep credit filtering intact.
+        guard lead == 0, vad != nil, !SpeechLanguage.isNorwegian(primary.language ?? decodeLanguage),
+          whisper_full_n_segments(c) == 1, whisper_full_get_segment_no_speech_prob(c, 0) < 0.1,
+          !primary.word.isEmpty, primary.word.allSatisfy({ $0.p >= 0.2 }),
+          Cleanup.isClosing(primary.text) else { return nil }
+        return primary.text
+      }()
 
       // 4) Second opinion: a multilingual model listens to the same audio. It knows the English words (see LanguageBlend),
       //    and it hears what the Norwegian model skips (see Omissions). If it fails, the Norwegian text stays as it is.
-      let second = support != model ? support : nil
-      var witness: (text: String, word: [EngineWord])?
-      func ask() -> (text: String, word: [EngineWord])? {
+      let second = SpeechLanguage.isNorwegian(language) && support != model ? support : nil
+      var witness: Decode?
+      func ask() -> Decode? {
         if witness == nil, let second, let s = ensureSupport(second) { witness = try? listen(s, input, language: language, prompt: prompt, beams: beams) }
         return cancelFlag.pointee ? nil : witness
       }
@@ -259,18 +335,19 @@ final class SpeechEngine: @unchecked Sendable {
       let mayLack = seconds > 8 || Double(primary.word.count) < seconds * 1.2
       if complete, mayLack, let w = ask(), let all = Omissions.fill(primary.word, w.word) {
         log("Put in \(all.count - primary.word.count) words the main model skipped")
-        primary = (all.map(\.text).joined(separator: " "), all)
+        primary = Decode(text: all.map(\.text).joined(separator: " "), word: all, language: primary.language)
       }
       // The model wrote (almost) nothing, and there is no one else to ask: let it hear the audio in pieces.
       if complete, primary.word.count < 3, speech.count > Self.rate * 4, !cancelFlag.pointee {
         let (a, b) = divide(input, speech.count * 2 / 5, speech.count * 3 / 5)
-        if let x = try? listen(c, a, language: language, prompt: prompt, beams: beams), let y = try? listen(c, b, language: language, prompt: "", beams: beams),
+        if let x = try? listen(c, a, language: decodeLanguage, prompt: prompt, beams: beams), let y = try? listen(c, b, language: decodeLanguage, prompt: "", beams: beams),
           Omissions.isTrustworthy(x.word + y.word)
         {
-          primary = (Dictation.joinChunks([x.text, y.text]), x.word + y.word)
+          primary = Decode.join(x, y)
         }
       }
-      var out = Transcription(text: primary.text, hasSpeech: !primary.text.isEmpty, audioSeconds: audioSec, elapsedSeconds: 0, word: primary.word, language: recognized)
+      var out = Transcription(text: primary.text, hasSpeech: !primary.text.isEmpty, audioSeconds: audioSec, elapsedSeconds: 0, word: primary.word,
+        language: detected ?? primary.language, decoder: c == main ? model : loadedSupport, spokenClosing: primary.text == closing ? closing : nil, skippedLead: independent != nil)
       if out.hasSpeech, second != nil, LanguageBlend.alwaysQuery || LanguageBlend.mayNeedHelp(primary.word), let w = ask() {
         out.norwegianText = primary.text
         out.supportText = w.text
@@ -302,19 +379,61 @@ final class SpeechEngine: @unchecked Sendable {
     return (Array(audio[..<cut]), Array(audio[cut...]))
   }
 
+  /// Same detector as whisper_full(auto), run before deciding whether to keep
+  /// the overlap. Pass the result explicitly to avoid a second language probe.
+  private func detectLanguage(_ c: OpaquePointer, _ samples: [Float], confidence: inout Float) -> String? {
+    let threads = Self.threads
+    let status = samples.withUnsafeBufferPointer { buf in
+      whisper_pcm_to_mel(c, buf.baseAddress, Int32(buf.count), threads)
+    }
+    guard status == 0, !cancelFlag.pointee else { return nil }
+    var probabilities = [Float](repeating: 0, count: Int(whisper_lang_max_id()) + 1)
+    let id = whisper_lang_auto_detect(c, 0, threads, &probabilities)
+    guard probabilities.indices.contains(Int(id)), let name = whisper_lang_str(id) else { return nil }
+    confidence = probabilities[Int(id)]
+    return String(cString: name)
+  }
+
+  private static let threads = Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount / 2)))
+
+  /// whisper_full_lang_id refers only to the *last* pass. Never let a short final
+  /// fragment choose a rewrite language for a whole mixed-language recording.
+  private struct Decode {
+    let text: String
+    let word: [EngineWord]
+    let language: String?
+    static func join(_ a: Decode, _ b: Decode) -> Decode {
+      let heard: String?
+      if a.text.isEmpty { heard = b.language }
+      else if b.text.isEmpty || a.language == b.language { heard = a.language }
+      else { heard = nil }
+      return Decode(text: Dictation.joinChunks([a.text, b.text]), word: a.word + b.word, language: heard)
+    }
+  }
+
   /// Listens to the audio, in pieces when it is more than the model can write down in one go. nil = cancelled midway.
+  private func usesSpecialist(_ c: OpaquePointer, _ code: String) -> Bool {
+    guard let specialist = SpeechLanguage.specialists[code] else { return false }
+    return (c == ctx && loadedModel == specialist) || (c == supportCtx && loadedSupport == specialist)
+  }
+
   private func listen(
     _ c: OpaquePointer, _ input: [Float], language: String, prompt: String, beams: Int
-  ) throws -> (text: String, word: [EngineWord])? {
+  ) throws -> Decode? {
     let short = Self.rate * 3
     func divide(_ from: Int, _ to: Int) -> ([Float], [Float]) { self.divide(input, from, to) }
-    func both(_ a: [Float], _ b: [Float]) throws -> (text: String, word: [EngineWord])? {
+    func both(_ a: [Float], _ b: [Float]) throws -> Decode? {
       // The model wants at least one second.
       let b = b.count < Self.rate * 6 / 5 ? b + [Float](repeating: 0, count: Self.rate * 6 / 5 - b.count) : b
       guard let first = try listen(c, a, language: language, prompt: prompt, beams: beams),
         let second = try listen(c, b, language: language, prompt: prompt, beams: beams)
       else { return nil }
-      return (Dictation.joinChunks([first.text, second.text]), first.word + second.word)
+      return Decode.join(first, second)
+    }
+    // Single-segment decoders must never drop text beyond the context window.
+    if usesSpecialist(c, language), input.count > Self.rate * 27 {
+      let (a, b) = divide(input.count * 2 / 5, input.count * 3 / 5)
+      return try both(a, b)
     }
     if Self.manyTokens.contains(language), input.count > Self.rate * 5 {
       let (a, b) = divide(Self.rate * 5 / 2, Self.rate * 5)
@@ -329,7 +448,8 @@ final class SpeechEngine: @unchecked Sendable {
       let (a, b) = divide(input.count * 2 / 5, input.count * 3 / 5)
       return try both(a, b)
     }
-    return (r.text, r.word)
+    let heard = language == SpeechLanguage.auto ? whisper_lang_str(whisper_full_lang_id(c)).map { String(cString: $0) } : nil
+    return Decode(text: r.text, word: r.word, language: heard)
   }
 
   /// For tests: what one pass did. Only numbers: where each piece of text was heard, and whether it was thrown away.
@@ -344,7 +464,7 @@ final class SpeechEngine: @unchecked Sendable {
     _ c: OpaquePointer, _ input: [Float], language: String, prompt: String, beams: Int
   ) throws -> (text: String, word: [EngineWord], tokens: Int)? {
     var p = whisper_full_default_params(beams > 1 ? WHISPER_SAMPLING_BEAM_SEARCH : WHISPER_SAMPLING_GREEDY)
-    p.n_threads = Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount / 2)))
+    p.n_threads = Self.threads
     p.beam_search.beam_size = Int32(max(1, beams))
     p.greedy.best_of = 1
     p.print_special = false
@@ -353,8 +473,11 @@ final class SpeechEngine: @unchecked Sendable {
     p.print_timestamps = false
     p.translate = false
     p.no_context = true
-    p.no_timestamps = false
-    p.single_segment = false
+    // These fine-tunes expect the no-timestamps task. Timestamp decoding can
+    // stall, emit a spurious prefix, or discard short Danish utterances.
+    let single = usesSpecialist(c, language)
+    p.no_timestamps = single
+    p.single_segment = single
     p.suppress_blank = true
     p.suppress_nst = true
     p.temperature = 0
@@ -367,9 +490,7 @@ final class SpeechEngine: @unchecked Sendable {
     }
     p.abort_callback_user_data = UnsafeMutableRawPointer(cancelFlag)
 
-    // An unknown choice (a hand-edited settings file) falls back to the model detecting the language itself.
-    let code = SpeechLanguage.isValid(language) ? language : SpeechLanguage.auto
-    let result: Int32 = code.withCString { cLanguage in
+    let result: Int32 = language.withCString { cLanguage in
       prompt.withCString { cPrompt in
         p.language = cLanguage
         p.initial_prompt = prompt.isEmpty ? nil : cPrompt
@@ -433,7 +554,7 @@ final class SpeechEngine: @unchecked Sendable {
   private func ensureSupport(_ id: String?) -> OpaquePointer? {
     guard let id, id != loadedModel else { return nil }
     if let s = supportCtx, loadedSupport == id { return s }
-    guard let m = ModelCatalog.find(id), ModelCatalog.isInstalled(m) else { return nil }
+    guard let m = ModelCatalog.find(id), ModelCatalog.usableFile(ModelCatalog.path(m), for: m) else { return nil }
     if let s = supportCtx { whisper_free(s) }
     supportCtx = nil
     loadedSupport = nil
@@ -447,7 +568,7 @@ final class SpeechEngine: @unchecked Sendable {
     }
     supportCtx = new
     loadedSupport = id
-    log(String(format: "Loaded %@ (for English words) in %.2f s", m.name, Date().timeIntervalSince(t0)))
+    log(String(format: "Loaded %@ (auxiliary) in %.2f s", m.name, Date().timeIntervalSince(t0)))
     return new
   }
 
@@ -455,6 +576,7 @@ final class SpeechEngine: @unchecked Sendable {
     if ctx != nil, loadedModel == id { return }
     guard let m = ModelCatalog.find(id) else { throw EngineError.modelMissing(id) }
     guard ModelCatalog.isInstalled(m) else { throw EngineError.modelMissing(m.name) }
+    guard ModelCatalog.usableFile(ModelCatalog.path(m), for: m) else { throw EngineError.invalidModel(m.name) }
     releaseOnQueue()
     var cp = whisper_context_default_params()
     cp.use_gpu = true

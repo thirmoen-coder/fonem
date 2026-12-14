@@ -6,7 +6,7 @@ import SwiftUI
 //  behind it. Fonem runs on the Mac and sends nothing by itself.
 //  What is written here goes to fonem.app when the user presses
 //  Send, and only then: the message, a contact if one is given,
-//  and the versions shown in the form if the switch is on. Never
+//  and the details shown in the form if the switch is on. Never
 //  sound, dictations, dictionary or history.
 // ============================================================
 
@@ -50,7 +50,19 @@ final class FeedbackForm: ObservableObject {
 
   static let maxLength = 5000
 
-  var canSend: Bool { !isSending && message.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 }
+  // feedback.js uses JavaScript string lengths. Keep the entire draft visible
+  // instead of silently cutting pasted text or splitting a surrogate pair.
+  var validationError: String? {
+    let text = Feedback.cleaned(message)
+    if text.utf16.count > Self.maxLength {
+      return t("Meldingen er for lang. Kort den ned til 5000 tegn eller mindre. Enkelte tegn teller dobbelt.")
+    }
+    if Feedback.cleaned(contact).utf16.count > 200 { return t("E-postadressen er for lang. Bruk maks 200 tegn.") }
+    if text.count == 1 { return t("Skriv minst to tegn.") }
+    return nil
+  }
+
+  var canSend: Bool { !isSending && !Feedback.cleaned(message).isEmpty && validationError == nil }
 }
 
 enum Feedback {
@@ -82,12 +94,18 @@ enum Feedback {
   }
 
   /// The details exactly as they are shown in the form.
-  static var details: String { "Fonem \(App.version) · macOS \(macOS) · \(mac)" }
+  static var details: String { "Fonem \(App.version) · macOS \(macOS) · \(mac) · \(Localization.code)" }
+
+  // The receiver removes NUL before trimming, and JS trim includes a BOM.
+  static func cleaned(_ value: String) -> String {
+    value.replacingOccurrences(of: "\0", with: "")
+      .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+  }
 
   /// Everything that is sent.
   static func payload(kind: FeedbackKind, message: String, contact: String, includeDetails: Bool) -> [String: String] {
-    var p = ["type": kind.rawValue, "tekst": message.trimmingCharacters(in: .whitespacesAndNewlines)]
-    let contact = contact.trimmingCharacters(in: .whitespacesAndNewlines)
+    var p = ["type": kind.rawValue, "tekst": cleaned(message)]
+    let contact = cleaned(contact)
     if !contact.isEmpty { p["kontakt"] = contact }
     if includeDetails {
       p["app"] = App.version
@@ -105,13 +123,20 @@ enum Feedback {
     var request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.setValue("Fonem/\(App.version)", forHTTPHeaderField: "User-Agent")
+    request.setValue("Fonem/\(payload["app"] ?? "anonymous")", forHTTPHeaderField: "User-Agent")
     request.httpBody = body
-    let session = URLSession(configuration: .ephemeral)
-    session.dataTask(with: request) { _, response, error in
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.timeoutIntervalForResource = request.timeoutInterval
+    let session = URLSession(configuration: configuration)
+    session.dataTask(with: request) { data, response, error in
       if error != nil { return finish(.offline) }
       switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
-      case 200: finish(nil)
+      case 200:
+        struct Receipt: Decodable { let ok: Bool }
+        guard let data, (try? JSONDecoder().decode(Receipt.self, from: data))?.ok == true else {
+          return finish(.server)
+        }
+        finish(nil)
       case 429: finish(.busy)
       default: finish(.server)
       }
@@ -206,7 +231,7 @@ struct FeedbackFormView: View {
       }
 
       VStack(alignment: .leading, spacing: 4) {
-        Toggle(t("Ta med versjonene, så feilen er lettere å finne"), isOn: $s.includeDetails)
+        Toggle(t("Ta med versjoner, Mac-modell og appspråk"), isOn: $s.includeDetails)
           .toggleStyle(.checkbox)
           .font(.system(size: 13))
         Text(Feedback.details)
@@ -217,13 +242,14 @@ struct FeedbackFormView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
 
-      if s.failure.isEmpty {
+      let warning = s.validationError ?? s.failure
+      if warning.isEmpty {
         Text(t("Sendes først når du trykker Send. Lyd, dikteringer og historikk blir aldri med."))
           .font(.system(size: 12))
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       } else {
-        Text(s.failure)
+        Text(warning)
           .font(.system(size: 12.5))
           .foregroundStyle(Palette.warning)
           .fixedSize(horizontal: false, vertical: true)
@@ -251,14 +277,15 @@ struct FeedbackFormView: View {
     .padding(24)
     .frame(width: 470)
     .onAppear { focus = true }
-    .onChange(of: s.message) { if s.message.count > FeedbackForm.maxLength { s.message = String(s.message.prefix(FeedbackForm.maxLength)) } }
-    .onChange(of: s.contact) { if s.contact.count > 200 { s.contact = String(s.contact.prefix(200)) } }
+    .disabled(s.isSending)
+    .interactiveDismissDisabled(s.isSending)
   }
 }
 
 extension AppModel {
   /// Opens the form. A message that was started on and not sent is still there.
   func giveFeedback(_ kind: FeedbackKind? = nil) {
+    guard !feedbackForm.isSending else { return }
     if let kind { feedbackForm.kind = kind }
     feedbackForm.failure = ""
     feedbackForm.isPresented = true
@@ -274,11 +301,12 @@ extension AppModel {
       switch failure {
       case nil:
         s.message = ""
+        s.contact = ""
         s.kind = .bug
         s.isPresented = false
         self.si(t("Takk! Meldingen er sendt."))
       case .offline: s.failure = t("Fikk ikke sendt meldingen. Sjekk at Macen er på nett, og prøv igjen.")
-      case .busy: s.failure = t("Du har sendt flere meldinger på kort tid. Prøv igjen om en time.")
+      case .busy: s.failure = t("Det har kommet mange meldinger. Prøv igjen senere.")
       case .server: s.failure = t("Meldingen kom ikke fram akkurat nå. Prøv igjen om litt.")
       }
     }

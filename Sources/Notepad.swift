@@ -82,6 +82,7 @@ final class Notepad: NSObject, NSTextViewDelegate {
 
   /// `takeFocus: false` shows the note without taking the keyboard (for images during development).
   func present(takeFocus: Bool = true) {
+    guard storage.ready() else { return }
     build()
     guard let panel, let textView else { return }
     model.hotkey = Hotkey.shortcutLabel(Store.settings.value)
@@ -197,7 +198,12 @@ final class Notepad: NSObject, NSTextViewDelegate {
     pendingSave = nil
     guard let textView else { return }
     let t = textView.string
-    if t != storage.value { storage.modify { $0 = t } }
+    if t != storage.value { storage.commit(keepingDraft: true) { $0 = t } }
+  }
+
+  func flush() -> Bool {
+    saveNow()
+    return storage.flush()
   }
 
   // MARK: Building

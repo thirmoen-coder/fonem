@@ -522,6 +522,7 @@ enum Tests {
         if !raw {
           var o = CleanupConfig()
           o.language = SpeechLanguage.forRules(language, heard: t.language)
+          o.spokenClosing = t.spokenClosing
           let t0 = Date()
           let cleaned = await Cleanup.cleanUp(t.text, o)
           print(String(format: "RYDDET: %@   (%.2f s)", cleaned, Date().timeIntervalSince(t0)))
@@ -1344,7 +1345,7 @@ enum Tests {
     check("a test run starts in Norwegian", "\(Settings.forNewInstall().language) \(Settings.forNewInstall().model)", "no nb-large-q5")
     check("an unknown language choice is not valid", "\(SpeechLanguage.isValid("auto")) \(SpeechLanguage.isValid("ja")) \(SpeechLanguage.isValid("xx")) \(SpeechLanguage.isValid(""))", "true true false false")
     check("the word lists apply to Norwegian, Nynorsk and English, not German", ["no", "nn", "en", "de", "es"].map { "\(SpeechLanguage.hasWordLists($0, text: "x"))" }.joined(separator: " "), "true true true false false")
-    check("auto: a short text gets the word lists on a Norwegian or English Mac", "\(SpeechLanguage.hasWordLists("auto", text: "eh ja"))", "true")
+    check("auto: no guess from the interface for a short text", "\(SpeechLanguage.hasWordLists("auto", text: "eh ja"))", "false")
     check("auto: German text is recognized and does not get them", "\(SpeechLanguage.hasWordLists("auto", text: "Ich habe gestern mit dem Lieferanten gesprochen, um die Muster zu bestellen."))", "false")
     check("auto: Norwegian and English text gets them", "\(SpeechLanguage.hasWordLists("auto", text: "Jeg snakket med leverandøren i går, og prøvene kommer på onsdag.")) \(SpeechLanguage.hasWordLists("auto", text: "I talked to the supplier yesterday and the samples arrive on Wednesday."))", "true true")
     check("the language model gets Norwegian rules for Norwegian, English rules for English, none for German", ["no", "nn", "en", "de"].map { "\(SpeechLanguage.instruction($0, text: "x"))" }.joined(separator: " "), "norwegian norwegian english noChange")
@@ -1426,9 +1427,9 @@ enum Tests {
       check("from Norwegian to another language: the multilingual model", ["de", "en", "auto"].map { pick($0, "no", "nb-large-q5", both) }.joined(separator: " "), "turbo-q5 turbo-q5 turbo-q5")
       check("… and back to Norwegian: the Norwegian one", pick("no", "de", "turbo-q5", both), "nb-large-q5")
       check("Norwegian with the multilingual model is a choice that stands", pick("nn", "no", "turbo-q5", both), "turbo-q5")
-      check("a model that is not downloaded is never chosen, but the settings tell about it", "\(pick("de", "no", "nb-large-q5", norwegianOnly)) \(SpeechLanguage.needsOtherModel("de", "nb-large-q5")) \(SpeechLanguage.needsOtherModel("no", "nb-large-q5")) \(SpeechLanguage.needsOtherModel("de", "turbo-q5"))", "nb-large-q5 true false false")
+      check("the required model is selected even while awaiting download", "\(pick("de", "no", "nb-large-q5", norwegianOnly)) \(SpeechLanguage.needsOtherModel("de", "nb-large-q5")) \(SpeechLanguage.needsOtherModel("no", "nb-large-q5")) \(SpeechLanguage.needsOtherModel("de", "turbo-q5"))", "turbo-q5 true false false")
     }
-    check("with «kjenn igjen selv» the rules follow the language that was heard", [SpeechLanguage.forRules("auto", heard: "de"), SpeechLanguage.forRules("auto", heard: "no"), SpeechLanguage.forRules("auto", heard: nil), SpeechLanguage.forRules("no", heard: "de")].joined(separator: " "), "de auto auto no")
+    check("with «kjenn igjen selv» the rules follow the language that was heard", [SpeechLanguage.forRules("auto", heard: "de"), SpeechLanguage.forRules("auto", heard: "no"), SpeechLanguage.forRules("auto", heard: nil), SpeechLanguage.forRules("no", heard: "de")].joined(separator: " "), "de no auto no")
     check("Chinese follows the Mac: traditional in Taiwan and Hong Kong, otherwise simplified", "\(SpeechLanguage.traditionalChinese(["en-US", "zh-Hant-TW"])) \(SpeechLanguage.traditionalChinese(["zh-HK"])) \(SpeechLanguage.traditionalChinese(["zh-Hans-CN"])) \(SpeechLanguage.traditionalChinese(["nb-NO"]))", "true true false false")
 
     // --- The app's language: plurals, key names and saved labels ---
@@ -2805,7 +2806,9 @@ enum Prompt {
       }
       parts.append(list + ".")
     }
-    let tail = previous.trimmingCharacters(in: .whitespacesAndNewlines)
+    // The next auto chunk may be in another language. Keep the user's dictionary,
+    // but don't prime Whisper to continue (or translate into) the previous language.
+    let tail = language == SpeechLanguage.auto ? "" : previous.trimmingCharacters(in: .whitespacesAndNewlines)
     if !tail.isEmpty {
       var end = tail.suffix(200)
       // Never half a word first.

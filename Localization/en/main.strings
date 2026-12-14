@@ -25,3 +25,13 @@
 "Lukk" = "Close";
 "Rediger" = "Edit";
 "Vindu" = "Window";
+"Avslutt uten å lagre" = "Quit Without Saving";
+"Avslutter du nå, mister du endringene som bare finnes i minnet." = "If you quit now, unsaved changes will be lost.";
+"Endringen ble ikke lagret. Sjekk ledig plass og skrivetilgang før du gjør endringen på nytt." = "Your change was not saved. Check free space and write access, then repeat the change.";
+"Kunne ikke lagre {1}" = "Could not save {1}";
+"Kunne ikke lese {1}" = "Could not read {1}";
+"Noe er ikke lagret" = "You have unsaved changes";
+"Originalen er urørt. Gjenopprett filen fra en sikkerhetskopi i Finder, og prøv igjen." = "The original is untouched. Restore the file from a backup in Finder and try again.";
+"Prøv igjen" = "Try Again";
+"Utkastet finnes bare i minnet. Frigjør plass eller sjekk skrivetilgangen før du prøver igjen." = "The draft is only in memory. Free up space or check write access, then try again.";
+"Vis i Finder" = "Show in Finder";

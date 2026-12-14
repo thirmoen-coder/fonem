@@ -123,7 +123,7 @@ struct MeetingRow: View {
               .rotationEffect(.degrees(isOpen ? 90 : 0))
               .frame(width: 12)
             VStack(alignment: .leading, spacing: 3) {
-              Text(Meetings.heading(note))
+              Text((note.done ? "" : t("Avbrutt") + " · ") + Meetings.heading(note))
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.white)
               Text(Meetings.duration(note.seconds) + " · " + (note.lines.first?.text ?? ""))

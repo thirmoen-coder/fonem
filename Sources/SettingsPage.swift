@@ -1,8 +1,8 @@
 import SwiftUI
 
 // ============================================================
-//  Settings, split into six tabs. The tabs sit in the tool-
-//  bar, as in System Settings and Safari.
+//  Keep all six settings tabs in the content area. The window
+//  toolbar collapses longer titles into overflow at small widths.
 // ============================================================
 
 struct SettingsPage: View {
@@ -14,6 +14,11 @@ struct SettingsPage: View {
 
   var body: some View {
     Side {
+      Picker(t("Del av innstillingene"), selection: $m.selectedTab) {
+        ForEach(Self.tabs, id: \.0) { Text($0.1).tag($0.0) }
+      }
+      .pickerStyle(.segmented)
+      .labelsHidden()
       switch m.selectedTab {
       case "lyd": AudioTab(m: m)
       case "tekst": TextTab(m: m)
@@ -24,21 +29,12 @@ struct SettingsPage: View {
       }
     }
     .navigationTitle(t("Innstillinger"))
-    .toolbar {
-      ToolbarItem(placement: .principal) {
-        Picker(t("Del av innstillingene"), selection: $m.selectedTab) {
-          ForEach(Self.tabs, id: \.0) { Text($0.1).tag($0.0) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-      }
-    }
     .confirmationDialog(t("Slette all historikk?"), isPresented: $m.confirmDeleteAll, titleVisibility: .visible) {
       Button(t("Slett alt"), role: .destructive) { m.deleteHistory(includingStats: false) }
       Button(t("Slett alt, og nullstill tallene under Innsikt"), role: .destructive) { m.deleteHistory(includingStats: true) }
       Button(t("Avbryt"), role: .cancel) {}
     } message: {
-      Text(t("Alle tekster og opptak fjernes fra Macen. Det kan ikke angres."))
+      Text(t("Dikteringer og lydopptak fjernes fra Macen. Møter og notatblokken beholdes. Det kan ikke angres."))
     }
     .onChange(of: m.selectedTab) {
       m.cancelCapture()
@@ -138,12 +134,13 @@ struct GeneralTab: View {
         .labelsHidden()
         .fixedSize()
       }
-      if SpeechLanguage.needsOtherModel(m.i.language, m.i.model), let s = support {
+      if let s = m.selectedModel, !s.installed {
         Separator()
-        Row(heading: t("Modellen kan bare norsk"), help: t("Bytt til \(s.info.name) for å snakke andre språk. \(Formatting.size(s.info.megabyte)), lastes ned én gang og kjører uten nett.")) {
-          if s.installed {
-            Button(t("Bytt")) { m.store { $0.model = s.id } }.capsuleButton(prominent: true)
-          } else if m.downloading == s.id {
+        Row(heading: t("Talemodellen mangler"), help: t("Last ned \(s.info.name) (\(Formatting.size(s.info.megabyte))) eller velg en annen modell under Modell.")) {
+          if let turbo = support, turbo.installed, turbo.id != s.id {
+            Button(t("Bruk Turbo")) { m.chooseSpeechModel(turbo.id) }.capsuleButton()
+          }
+          if m.downloading == s.id {
             Text(t("\(Int((m.downloadProgress * 100).rounded())) %"))
               .font(.system(size: 12.5))
               .monospacedDigit()
@@ -155,6 +152,26 @@ struct GeneralTab: View {
               .disabled(m.downloading != nil)
           }
         }
+      }
+      if let recommended = SpeechLanguage.specialists[m.i.language],
+        let suggestion = m.models.first(where: { $0.id == recommended }),
+        !suggestion.selected, m.selectedModel?.installed == true {
+        Separator()
+        Row(heading: t("Anbefalt for \(SpeechLanguage.name(m.i.language))"),
+          help: t("\(suggestion.info.name) er trent på dette språket. Den bruker \(Formatting.size(suggestion.info.megabyte)) på Macen.")) {
+          if suggestion.installed {
+            Button(t("Bruk")) { m.chooseSpeechModel(suggestion.id) }.capsuleButton(prominent: true)
+          } else if m.downloading == suggestion.id {
+            Text(t("\(Int((m.downloadProgress * 100).rounded())) %")).monospacedDigit()
+            Button(t("Avbryt")) { m.cancelDownload() }.capsuleButton()
+          } else {
+            Button { m.download(suggestion.id) } label: { Label(t("Last ned"), systemImage: "arrow.down.circle") }
+              .capsuleButton().disabled(m.downloading != nil)
+          }
+        }
+      }
+      if let failure = m.downloadError {
+        Banner(heading: t("Nedlastingen stoppet"), text: failure)
       }
       if SpeechLanguage.isNorwegian(m.i.language), m.selectedModel?.info.norwegian == true, let s = support {
         Separator()
@@ -512,7 +529,7 @@ struct ModelRow: View {
             .foregroundStyle(.white)
           if s.selected, s.installed { Badge(t("I bruk"), tone: Palette.accent) }
           if s.info.id == SpeechLanguage.recommendedModel(m.i.language) { Badge(t("Anbefalt")) }
-          Badge(s.info.norwegian ? t("Norsk") : t("Flere språk"))
+          Badge(SpeechLanguage.specialistLanguage(s.id).map { SpeechLanguage.name($0) } ?? (s.info.norwegian ? t("Norsk") : t("Flere språk")))
         }
         Text("\(s.info.details) \(Formatting.size(s.info.megabyte)).")
           .font(.system(size: 12))
@@ -542,7 +559,16 @@ struct ModelRow: View {
             .disabled(busy)
         } else if !s.selected {
           if s.id == LanguageBlend.supportModel, LanguageBlend.support(for: m.i) != nil { Badge(t("Lytter med")) }
-          Button(t("Bruk")) { m.store { $0.model = s.id } }.capsuleButton()
+          if let language = SpeechLanguage.specialistLanguage(s.id), language != m.i.language {
+            Button(t("Bytt til \(SpeechLanguage.name(language))")) {
+              m.store {
+                $0.selectLanguage(language)
+                $0.selectSpeechModel(s.id)
+              }
+            }.capsuleButton()
+          } else {
+            Button(t("Bruk")) { m.chooseSpeechModel(s.id) }.capsuleButton()
+          }
           IconButton(symbol: "trash", help: t("Slett \(s.info.name) fra Macen")) { m.deleteModel(s.id) }
         }
       }
@@ -572,7 +598,7 @@ struct ModelTab: View {
         ModelRow(m: m, s: s)
       }
     }
-    HelpText(t("Modellene lastes ned én gang fra Hugging Face og kjører deretter helt uten nett. NB-Whisper er laget av Nasjonalbiblioteket."))
+    HelpText(t("Velg Edda for dansk og KB-Whisper for svensk. Med automatisk språkvalg kan Fonem bruke disse modellene når de er lastet ned og språket er tydelig. Modellene hentes fra Hugging Face og kjører lokalt."))
       .padding(.top, 10)
 
     Caption(t("Minne"))
@@ -638,7 +664,7 @@ struct PrivacyTab: View {
         Button { m.revealFolder() } label: { Label(t("Vis mappen"), systemImage: "folder") }.capsuleButton()
         Button(t("Slett alt …"), role: .destructive) { m.confirmDeleteAll = true }
           .capsuleButton(destructive: true)
-          .disabled(m.rowCount == 0)
+          .disabled(m.rowCount == 0 && m.statistics == Statistics() && !Dictation.shared.hasLastText && RecordingStore.megabyte == 0)
       }
     }
   }

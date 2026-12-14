@@ -10,7 +10,7 @@
 "Lyden forlater aldri maskinen. Ingen konto, ingen sky, ingen kostnad." = "Audio never leaves your Mac. No account, no cloud, no cost.";
 "Trent på norsk" = "Trained on Norwegian";
 "Forstår språket ditt" = "Understands your language";
-"Talemodellen kjenner 99 språk, fra engelsk til japansk." = "The speech model knows 99 languages, from English to Japanese.";
+"Velg talespråk eller la Fonem kjenne det igjen automatisk." = "Choose your spoken language or let Fonem detect it automatically.";
 "Modellen fra Nasjonalbiblioteket forstår dialekter, navn og fagord." = "The model from the National Library of Norway understands dialects, names, and technical terms.";
 "Ryddet tekst" = "Cleaned-up text";
 "Nøling og fyllord tas bort, og tonen tilpasses appen du skriver i." = "Hesitations and filler words are removed, and the tone adapts to the app you’re writing in.";
@@ -58,3 +58,5 @@
 "Står bryteren på uten at det virker? Da husker macOS en eldre utgave av Fonem. Trykk Rett opp, og slå den på igjen." = "Is the switch on but nothing happens? macOS remembers an older version of Fonem. Press Fix, then turn it on again.";
 "Rett opp" = "Fix";
 "Det finnes flere kopier av Fonem på Macen ({1}). Bryteren du slo på kan høre til en annen kopi. Slett de andre, trykk Rett opp og slå den på igjen." = "There are several copies of Fonem on this Mac ({1}). The switch you turned on may belong to another copy. Delete the others, press Fix and turn it on again.";
+"Velg talemodell" = "Choose Speech Model";
+"Åpne uten diktering" = "Open Without Dictation";

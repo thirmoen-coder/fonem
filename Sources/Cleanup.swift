@@ -26,6 +26,7 @@ struct CleanupConfig {
   var snippets: [Snippet] = []
   var paragraphs = true                 // split long dictations into paragraphs
   var category: AppCategory = .other
+  var spokenClosing: String? = nil
   var sample = ""                       // the dictation so far, to tell which language it is in
 
   init() {}
@@ -56,7 +57,7 @@ enum Cleanup {
   /// Tone and snippets are applied at the end, in `finish`, once all chunks are joined.
   static func cleanChunk(_ raw: String, _ o: CleanupConfig) async -> String {
     var t = normalize(raw)
-    if isHallucination(t) { return "" }
+    if isHallucination(t), raw != o.spokenClosing { return "" }
     guard o.level != .off else { return t }
 
     // The word lists are Norwegian and English. In other languages only sounds that are hesitation everywhere are removed.
@@ -65,7 +66,7 @@ enum Cleanup {
     if o.removeFillerWords { t = wordLists ? removeFillerWords(t) : removeHesitations(t) }
     if wordLists { t = removeStutters(t) }
     t = removePauseMarks(t)
-    if o.voiceCommands { t = applyVoiceCommands(t) }
+    if o.voiceCommands && wordLists { t = applyVoiceCommands(t) }
     let language = o.language == SpeechLanguage.auto ? SpeechLanguage.guess(o.sample.isEmpty ? t : o.sample) ?? o.language : o.language
     t = tidyUp(t, french: language == "fr", language: language, wordLists: wordLists)
     if wordLists, o.level == .smart { t = t.components(separatedBy: "\n").map(spokenList).joined(separator: "\n") }
@@ -232,26 +233,37 @@ enum Cleanup {
     // Whole sentences: only when nothing else was said. «Takk for at du så på saken» is something people write.
     let whole = [
       "takk for at du så på", "takk for at dere så på", "takk for at du ser på", "takk for at du så på videoen", "takk for at dere så på videoen",
-      "norsk tekst", "thank you for watching", "thanks for watching", "thank you for watching this video",
+      "norsk tekst",
     ]
-    if whole.contains(t) || inventedAbroad.contains(t) { return true }
+    if whole.contains(t) || internationalClosings.contains(t) || inventedAbroad.contains(t) { return true }
     let credits = ["undertekster av", "teksting av", "tekstet av", "norsk tekst:", "oversatt av", "subtitles by", "amara.org", "ai-media"]
     if credits.contains(where: { t.hasPrefix($0) }), wordCount(t) <= 6 { return true }
     return creditsAbroad.contains { t.contains($0) } && t.count <= 70
   }
 
+  /// Some apparent subtitles really are spoken calls to action or sign-offs.
+  /// Only whole phrases are eligible, never an attribution or a substring match.
+  static func isClosing(_ raw: String) -> Bool {
+    let line = normalize(raw).lowercased().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+    return internationalClosings.contains(line)
+  }
+
   /// The same in other languages: what Whisper is known to write when it hears only noise.
   /// Like above, only when nothing else was said, and only what nobody would dictate.
   private static let inventedAbroad: Set<String> = [
+    "sous-titrage société radio-canada", "altyazı m.k", "продолжение следует",
+  ]
+  private static let internationalClosings: Set<String> = [
+    "thank you for watching", "thanks for watching", "thank you for watching this video",
     "vielen dank fürs zuschauen", "vielen dank für's zuschauen", "danke fürs zuschauen", "vielen dank für ihre aufmerksamkeit bis zum nächsten mal",
-    "merci d'avoir regardé cette vidéo", "merci d’avoir regardé cette vidéo", "merci d'avoir regardé", "sous-titrage société radio-canada",
+    "merci d'avoir regardé cette vidéo", "merci d’avoir regardé cette vidéo", "merci d'avoir regardé",
     "gracias por ver el video", "gracias por ver el vídeo", "gracias por ver", "suscríbete al canal",
     "obrigado por assistir", "obrigada por assistir", "grazie per la visione", "grazie per aver guardato il video",
     "bedankt voor het kijken", "tack för att du tittade", "tack för att ni tittade", "tak fordi du så med", "tak fordi i så med", "kiitos kun katsoit", "kiitos katsomisesta",
     "dziękuję za oglądanie", "dziękuje za oglądanie", "děkuji za sledování", "děkujeme za sledování", "ďakujem za pozornosť a sledovanie",
     "köszönöm, hogy megnézted", "köszönöm hogy megnézted", "mulțumesc pentru vizionare", "hvala što pratite kanal",
-    "izlediğiniz için teşekkür ederim", "izlediğiniz için teşekkürler", "altyazı m.k", "terima kasih telah menonton", "cảm ơn các bạn đã theo dõi", "cảm ơn các bạn đã xem video",
-    "продолжение следует", "спасибо за просмотр", "дякую за перегляд", "благодаря за гледането", "ευχαριστώ που παρακολουθήσατε",
+    "izlediğiniz için teşekkür ederim", "izlediğiniz için teşekkürler", "terima kasih telah menonton", "cảm ơn các bạn đã theo dõi", "cảm ơn các bạn đã xem video",
+    "спасибо за просмотр", "дякую за перегляд", "благодаря за гледането", "ευχαριστώ που παρακολουθήσατε",
     "اشتركوا في القناة", "شكرا على المشاهدة", "شكرا للمشاهدة", "תודה על הצפייה", "תודה שצפיתם",
     "ご視聴ありがとうございました", "ご覧いただきありがとうございます", "ご視聴いただきありがとうございました", "チャンネル登録お願いします", "チャンネル登録をお願いいたします",
     "시청해 주셔서 감사합니다", "시청해주셔서 감사합니다", "구독과 좋아요 부탁드립니다",

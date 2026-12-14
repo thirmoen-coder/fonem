@@ -16,12 +16,15 @@
 "E-post" = "Email";
 "Valgfritt. Bare hvis du vil ha svar." = "Optional. Only if you want a reply.";
 "navn@eksempel.no" = "name@example.com";
-"Ta med versjonene, så feilen er lettere å finne" = "Include versions, so the bug is easier to find";
+"Ta med versjoner, Mac-modell og appspråk" = "Include versions, Mac model and app language";
+"Meldingen er for lang. Kort den ned til 5000 tegn eller mindre. Enkelte tegn teller dobbelt." = "Shorten the message to 5,000 characters or fewer. Some characters count twice.";
+"E-postadressen er for lang. Bruk maks 200 tegn." = "The email address is too long. Use up to 200 characters.";
+"Skriv minst to tegn." = "Enter at least two characters.";
 "Sendes først når du trykker Send. Lyd, dikteringer og historikk blir aldri med." = "Nothing is sent until you press Send. Audio, dictations and history are never included.";
 "Kopier teksten" = "Copy text";
 "Sender …" = "Sending…";
 "Send" = "Send";
 "Takk! Meldingen er sendt." = "Thanks! Your message was sent.";
 "Fikk ikke sendt meldingen. Sjekk at Macen er på nett, og prøv igjen." = "Couldn’t send the message. Check that your Mac is online and try again.";
-"Du har sendt flere meldinger på kort tid. Prøv igjen om en time." = "You’ve sent several messages in a short time. Try again in an hour.";
+"Det har kommet mange meldinger. Prøv igjen senere." = "We’ve received a lot of messages. Please try again later.";
 "Meldingen kom ikke fram akkurat nå. Prøv igjen om litt." = "The message didn’t get through just now. Try again in a little while.";

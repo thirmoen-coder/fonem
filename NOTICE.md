@@ -41,8 +41,18 @@ choose from Hugging Face and stores it in
 - By: the National Library of Norway (Nasjonalbiblioteket).
 - License: Apache License 2.0.
 
-### Whisper large-v3-turbo (multilingual)
+### Edda v0.2 (Danish)
+- Model by Danish Foundation Models, https://huggingface.co/danish-foundation-models/edda-v0.2
+- GGML Q5_0 conversion by ladll, https://huggingface.co/ladll/edda-v0.2-ggml
+- License: Apache License 2.0. Based on Whisper large-v3-turbo by OpenAI (MIT).
+
+### KB-Whisper Large (Swedish)
+- Model by the National Library of Sweden (KBLab), https://huggingface.co/KBLab/kb-whisper-large
+- License: Apache License 2.0. Based on Whisper large-v3 by OpenAI (MIT).
+
+### Whisper large-v3 and large-v3-turbo (multilingual)
 - From: https://huggingface.co/ggerganov/whisper.cpp (ggml conversion of
+  https://huggingface.co/openai/whisper-large-v3 and
   https://huggingface.co/openai/whisper-large-v3-turbo)
 - By: OpenAI.
 - License: MIT.
@@ -83,7 +93,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## Apache License 2.0 (NB-Whisper)
+## Apache License 2.0 (NB-Whisper, KB-Whisper, Edda)
 
 Licensed under the Apache License, Version 2.0. You may obtain a copy of the
 License at https://www.apache.org/licenses/LICENSE-2.0

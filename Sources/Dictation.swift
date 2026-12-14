@@ -70,6 +70,21 @@ final class Dictation {
   private var slowNotice: DispatchWorkItem?
   private var cancelled: (audio: [Float], handsFree: Bool)?
   private var lastText = ""
+  private var lastID: String?
+  private var pruneTimer: Timer?
+
+  func forgetLast(_ id: String? = nil) {
+    guard id == nil || id == lastID else { return }
+    lastText = ""
+    lastID = nil
+    onChanged?()
+  }
+
+  var hasWork: Bool { phase != .idle || !finishing.isEmpty }
+
+  func finishForQuit() {
+    if phase == .recording || phase == .handsFree { halt() }
+  }
   private var bluetoothWarnedAt: Date?
   private var accessWatcher: Timer?
   private var failedStarts = 0
@@ -96,7 +111,7 @@ final class Dictation {
   func start() {
     let i = Store.settings.value
     applySettings(i)
-    if let initial = Store.history.value.first { lastText = initial.text }
+    if let initial = Store.history.value.first { lastText = initial.text; lastID = initial.id }
     if !listeningDisabled { hotkey.start() }
     // Accessibility can be granted (or revoked) while the app is running.
     accessWatcher = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
@@ -128,7 +143,9 @@ final class Dictation {
       if support != nil { LanguageBlend.warmUp() }
     }
     if i.cleanup == .smart { LanguageModel.warmUp() }
-    DispatchQueue.global(qos: .utility).async { Self.pruneRecordings() }
+    RecordingStore.pruneOld()
+    pruneTimer?.invalidate()
+    pruneTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in RecordingStore.pruneOld() }
   }
 
   func applySettings(_ i: Settings) {
@@ -144,6 +161,7 @@ final class Dictation {
   // MARK: Events from the keyboard
 
   private func receive(_ h: Hotkey.Event) {
+    guard !AppCore.quitting else { return }
     let i = Store.settings.value
     switch h {
     case .down(let command):
@@ -284,6 +302,7 @@ final class Dictation {
   // MARK: Start
 
   private func start(handsFree: Bool, command: Bool) {
+    guard !AppCore.quitting else { return }
     // On a locked screen nothing is recorded and nothing is pasted.
     if recorder.testAudio == nil, Permissions.isScreenLocked { return }
     let i = Store.settings.value
@@ -366,8 +385,8 @@ final class Dictation {
     DispatchQueue.global(qos: .utility).async { [weak self] in
       let unit = selected.isEmpty ? AudioDevices.defaultInput() : AudioDevices.inputs().first { $0.uid == selected }
       guard let unit, unit.isBluetooth else { return }
-      DispatchQueue.main.async {
-        guard let self, self.session === o else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+        guard let self, self.session === o, self.phase == .recording || self.phase == .handsFree else { return }
         if let lastTime = self.bluetoothWarnedAt, Date().timeIntervalSince(lastTime) < 6 * 3600 { return }
         self.bluetoothWarnedAt = Date()
         self.showCard(Card(kind: .hint, heading: t("Trådløs mikrofon gir dårligere lyd"), text: t("Den innebygde mikrofonen treffer bedre. Bytt i Innstillinger."), seconds: 5))
@@ -458,7 +477,7 @@ final class Dictation {
     let support = LanguageBlend.support(for: i)
     func transcribe(_ audio: [Float], lead: Int, previous: String) async throws -> Transcription {
       try await SpeechEngine.shared.transcribeAsync(
-        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: o.dictionary, previous: previous, language: i.language), support: support, lead: lead, canCancel: !o.isRetry, complete: true)
+        audio, model: i.model, language: i.language, prompt: Prompt.build(dictionary: o.dictionary, previous: previous, language: i.language), support: support, lead: lead, previousLanguage: o.language, canCancel: !o.isRetry, complete: true)
     }
     do {
       let pending = o.pending
@@ -466,24 +485,34 @@ final class Dictation {
       o.previousAudio = audio
       let seconds = Double(lead.count) / Double(rate)
       var joined: String?
+      var independent: Transcription?
       if !lead.isEmpty {
         let t = try await transcribe(lead + audio, lead: lead.count, previous: Stitcher.withoutTail(o.rawSoFar, seconds: seconds))
         if o.isCancelled || t.isSilent { o.previousAudio = []; return }
-        o.heard(t.language)
-        joined = !t.hasSpeech ? nil : Stitcher.join(pending, Cleanup.withoutInventedEnd(t.text), seconds: seconds)
-        if joined == nil {
+        if t.skippedLead { independent = t }
+        else if t.hasSpeech { joined = Stitcher.join(pending, Cleanup.withoutInventedEnd(t.text), seconds: seconds) }
+        if joined != nil { o.heard(t.language) }
+        if joined == nil && independent == nil {
           log("Chunk not joined: transcribed on its own")
           // The texts themselves only in a test run, never in the log.
           if ProcessInfo.processInfo.environment["FONEM_FEILSOK"] != nil, CommandLine.arguments.contains("--test-flyt") { print("  A: \(pending.suffix(220))\n  B: \(t.text.prefix(220))") }
         }
       }
       if joined == nil {
-        let t = try await transcribe(audio, lead: 0, previous: o.rawSoFar)
+        let t: Transcription
+        if let independent { t = independent }
+        else { t = try await transcribe(audio, lead: 0, previous: o.rawSoFar) }
         if o.isCancelled || !t.hasSpeech { o.previousAudio = []; return }
-        o.heard(t.language)
         // Noise after the last word is often heard as a subtitle («Takk for at du så på»).
         if !pending.isEmpty, Cleanup.isHallucination(Cleanup.normalize(t.text)) { return }
-        joined = Self.joinChunks([pending, t.text])
+        if i.language == SpeechLanguage.auto, !pending.isEmpty, t.language != o.language {
+          // Finish in the old language before adopting the new one (German “um” is not a filler).
+          await finishChunks(o)
+          if o.isCancelled { return }
+        }
+        o.heard(t.language)
+        o.spokenClosing = t.spokenClosing
+        joined = Self.joinChunks([o.pending, t.text])
       }
       // Whole sentences nothing more will happen to are cleaned up right away.
       let (done, rest) = Stitcher.settled(joined ?? pending, keep: Stitcher.reach(Stitcher.overlapSeconds) + 10)
@@ -614,17 +643,17 @@ final class Dictation {
       return
     }
 
-    if o.command {
+    if o.command, failure == nil, !AppCore.quitting {
       performCommand(o, instruction: text, focus: focus)
       return
     }
 
     var enter = false
-    if i.pressEnter {
+    if i.pressEnter, !o.command {
       let without = Cleanup.replace(text, #"[\s,.]*(?:trykk enter|trykk på enter|press enter|hit enter)[.!]?\s*$"#, "", caseInsensitive: true)
       if without != text, !without.isEmpty {
         text = without
-        enter = true
+        enter = failure == nil && !AppCore.quitting
       }
     }
 
@@ -641,10 +670,17 @@ final class Dictation {
       return
     }
     lastText = text
+    lastID = o.id
 
     let out = Paster.adapt(text, to: focus, spaceAfter: i.spaceAfter)
     var pasted = false
-    if let testOutput {
+    if o.command {
+      // An incomplete instruction must never replace the selected text.
+      save(o, text: text, raw: raw.joined(separator: " "), focus: focus)
+      done(o)
+      showCard(Card(kind: .failure, heading: t("Kommandoen ble ikke utført"), text: t("Sjekk utkastet med «Lim inn siste diktering»."), seconds: 7))
+      return
+    } else if let testOutput {
       testOutput(out)
       pasted = true
     } else if let pasteOnlyWhen, !pasteOnlyWhen() {
@@ -655,14 +691,13 @@ final class Dictation {
     } else {
       pasted = Paster.paste(out, focus: focus, pressEnter: enter)
       // If you correct a word right afterwards, Fonem asks whether it should go into the dictionary.
-      if pasted, !enter { WordLearning.follow(pasted: out, focus: focus) }
+      if failure == nil, pasted, !enter { WordLearning.follow(pasted: out, focus: focus) }
     }
     save(o, text: text, raw: raw.joined(separator: " "), focus: focus)
     done(o)
     if failure != nil {
       showCard(Card(kind: .failure, heading: t("En del av teksten mangler"), text: t("Noe gikk galt underveis. Sjekk teksten før du sender den."), seconds: 7))
-    }
-    if !pasted {
+    } else if !pasted {
       showCard(Card(heading: t("Fant ikke noe tekstfelt"), text: t("Teksten er kopiert. Lim den inn med ⌘V."), seconds: 6))
     }
   }
@@ -707,17 +742,17 @@ final class Dictation {
     row.hasAudio = i.saveHistory && i.saveAudio
 
     if i.saveHistory {
-      Store.history.modify { h in
+      Store.history.commit(keepingDraft: true) { h in
         h.insert(row, at: 0)
         if h.count > 4000 { h.removeLast(h.count - 4000) }
       }
       if i.saveAudio {
         let audio = o.audio
         let id = o.id
-        DispatchQueue.global(qos: .utility).async { RecordingStore.save(audio, id: id) }
+        RecordingStore.save(audio, id: id)
       }
     }
-    Store.statistics.modify { s in
+    Store.statistics.commit(keepingDraft: true) { s in
       let n = Statistics.key(row.timestamp)
       var d = s.days[n] ?? Statistics.Day()
       d.word += row.word
@@ -754,6 +789,7 @@ final class Dictation {
             return
           }
           self.lastText = response
+          self.lastID = o.id
           var pasted = false
           if focus.isSecureField { Paster.copy(response) } else { pasted = Paster.paste(response, focus: focus) }
           self.save(o, text: response, raw: instruction, focus: focus, app: focus.appName.isEmpty ? "Kommando" : focus.appName)
@@ -944,7 +980,7 @@ final class Dictation {
     case "angre": undoCancel()
     case "laer-ord": WordLearning.accept()
     case "apne-mikrofon": Permissions.reveal(.microphone)
-    case "apne-modell": onOpen?("innstillinger")
+    case "apne-modell": AppModel.shared.selectedTab = "modell"; onOpen?("innstillinger")
     case "apne-innstillinger": onOpen?("innstillinger")
     case "apne": onOpen?("hjem")
     case "oppdater": MainWindow.shared.showUpdate()
@@ -963,10 +999,12 @@ final class Dictation {
       return
     }
     let text = lastText
+    let id = lastID
     let addSpace = Store.settings.value.spaceAfter
     DispatchQueue.global(qos: .userInitiated).async {
       let focus = Paster.focus()
       DispatchQueue.main.async {
+        guard !AppCore.quitting, self.lastID == id, self.lastText == text else { return }
         let out = Paster.adapt(text, to: focus, spaceAfter: addSpace)
         if focus.isSecureField || !Paster.paste(out, focus: focus) {
           Paster.copy(text)
@@ -1010,14 +1048,15 @@ final class Dictation {
       await MainActor.run {
         guard !text.isEmpty else { done(nil); return }
         var new: HistoryEntry?
-        Store.history.modify { h in
+        let saved = Store.history.commit { h in
           guard let n = h.firstIndex(where: { $0.id == id }) else { return }
           h[n].text = text
           h[n].raw = raw.joined(separator: " ")
           h[n].word = Cleanup.wordCount(text)
           new = h[n]
         }
-        done(new)
+        if saved, self.lastID == id, let new { self.lastText = new.text }
+        done(saved ? new : nil)
       }
     }
   }
@@ -1035,18 +1074,6 @@ final class Dictation {
   func stopPlayback() {
     player?.stop()
     player = nil
-  }
-
-  private static func pruneRecordings() {
-    let removed = Set(RecordingStore.pruneOld())
-    // Rows whose recording is gone should not offer playback.
-    let rows = Store.history.value
-    let missing = rows.filter { $0.hasAudio && !RecordingStore.exists($0.id) }.map(\.id)
-    guard !removed.isEmpty || !missing.isEmpty else { return }
-    let gone = removed.union(missing)
-    Store.history.modify { h in
-      for n in h.indices where gone.contains(h[n].id) { h[n].hasAudio = false }
-    }
   }
 
   // MARK: Microphone test (onboarding and settings)
@@ -1083,6 +1110,7 @@ final class Dictation {
   func shutDown() {
     ticker?.invalidate()
     accessWatcher?.invalidate()
+    pruneTimer?.invalidate()
     hotkey.halt()
     SystemAudio.restore()
     audioQueue.sync {
@@ -1145,7 +1173,7 @@ final class Session: @unchecked Sendable {
   func setCategory(_ k: AppCategory, ai: Bool) { lock.lock(); _category = k; _ai = ai; lock.unlock() }
 
   /// The language the speech model recognized, when it was asked to find out for itself.
-  func heard(_ language: String?) { lock.lock(); _heard = language ?? _heard; lock.unlock() }
+  func heard(_ language: String?) { lock.lock(); _heard = language; lock.unlock() }
   /// The language the cleanup rules should follow.
   var language: String { lock.lock(); defer { lock.unlock() }; return SpeechLanguage.forRules(settings.language, heard: _heard) }
 
@@ -1163,6 +1191,7 @@ final class Session: @unchecked Sendable {
   }
   /// The audio of the chunk before (used only by the work queue, one chunk at a time).
   var previousAudio: [Float] = []
+  var spokenClosing: String?
   /// An old recording that is transcribed again. It is not stopped by what happens to a new dictation.
   var isRetry = false
 
@@ -1183,6 +1212,7 @@ final class Session: @unchecked Sendable {
     o.dictionary = dictionary
     o.language = language
     o.sample = String(far.suffix(1200))
+    o.spokenClosing = spokenClosing
     // AI chats and terminals get the text as it was said, only lightly cleaned up.
     if ai, o.level == .smart { o.level = .light }
     return o

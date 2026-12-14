@@ -491,35 +491,71 @@ enum RecordingStore {
   }()
 
   static func path(_ id: String) -> URL { folder.appendingPathComponent(id + ".wav") }
-  static func exists(_ id: String) -> Bool { FileManager.default.fileExists(atPath: path(id).path) }
+  private static let io = DispatchQueue(label: "app.fonem.recordings", qos: .utility)
 
+  static func flush() { io.sync {} }
+
+  static func exists(_ id: String) -> Bool {
+    io.sync { FileManager.default.fileExists(atPath: path(id).path) }
+  }
+
+  /// A delete enqueued after the write removes it. A late write enqueued after
+  /// deletion sees no owner and cannot resurrect an erased recording.
   static func save(_ audio: [Float], id: String) {
     guard !audio.isEmpty else { return }
-    do { try SoundFile.write(audio, to: path(id)) } catch { log("Could not save the recording: \(error.localizedDescription)") }
-  }
-
-  static func delete(_ id: String) { try? FileManager.default.removeItem(at: path(id)) }
-
-  static func deleteAll() {
-    for f in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
-      try? FileManager.default.removeItem(at: f)
-    }
-  }
-
-  /// Removes recordings older than 14 days. Returns the ids that were removed.
-  @discardableResult
-  static func pruneOld(days: Int = 14) -> [String] {
-    let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
-    var removed: [String] = []
-    let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-    for f in files {
-      let changed = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
-      if changed < cutoff {
-        try? FileManager.default.removeItem(at: f)
-        removed.append(f.deletingPathExtension().lastPathComponent)
+    io.async {
+      guard Store.history.value.contains(where: { $0.id == id && $0.hasAudio }) else { return }
+      do { try SoundFile.write(audio, to: path(id)) }
+      catch {
+        log("Could not save the recording: \(error.localizedDescription)")
+        Store.history.commit(keepingDraft: true) { rows in
+          if let index = rows.firstIndex(where: { $0.id == id }) { rows[index].hasAudio = false }
+        }
+        DispatchQueue.main.async {
+          AppModel.shared.refresh()
+          AppModel.shared.si(t("Opptaket ble ikke lagret."), failure: true)
+        }
       }
     }
-    return removed
+  }
+
+  private static func remove(_ url: URL) -> Bool {
+    do { try FileManager.default.removeItem(at: url); return true }
+    catch CocoaError.fileNoSuchFile { return true }
+    catch { log("Could not delete recording: \(error.localizedDescription)"); return false }
+  }
+
+  @discardableResult
+  static func delete(_ id: String) -> Bool { io.sync { remove(path(id)) } }
+
+  @discardableResult
+  static func deleteAll() -> Bool {
+    io.sync {
+      guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return false }
+      var ok = true
+      for file in files where !remove(file) { ok = false }
+      return ok
+    }
+  }
+
+  /// Snapshot owners on the main thread so a newly inserted row cannot be
+  /// mistaken for a missing file while its write is being enqueued.
+  static func pruneOld(days: Int = 14) {
+    let rows = Store.history.value
+    io.async {
+      let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
+      let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+      for file in files where file.pathExtension == "wav" {
+        let changed = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        if let changed, changed < cutoff { _ = remove(file) }
+      }
+      let gone = Set(rows.filter { $0.hasAudio && !FileManager.default.fileExists(atPath: path($0.id).path) }.map(\.id))
+      guard !gone.isEmpty else { return }
+      Store.history.commit { h in
+        for n in h.indices where gone.contains(h[n].id) { h[n].hasAudio = false }
+      }
+      DispatchQueue.main.async { AppModel.shared.refresh() }
+    }
   }
 
   static var megabyte: Double {

@@ -241,8 +241,7 @@ struct HistoryEntryView: View {
         }
         IconButton(symbol: "trash", help: t("Slett")) { m.rowToDelete = r }
       }
-      .opacity(revealed ? 1 : 0)
-      .allowsHitTesting(revealed)
+      .opacity(revealed ? 1 : 0.82)
       .animation(.easeOut(duration: 0.14), value: revealed)
     }
     .padding(.horizontal, 12)
