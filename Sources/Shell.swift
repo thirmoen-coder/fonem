@@ -35,12 +35,15 @@ struct RootView: View {
   }
 
   var body: some View {
-    Group {
+    VStack(spacing: 0) {
       if m.i.onboardingDone && !m.forceOnboarding {
         if #available(macOS 26.0, *) {
           GlassShell(m: m, state: .shared)
         } else {
           Shell(m: m)
+        }
+        if updates.reviewAccess && (m.missingMicrophone || !m.accessibility) {
+          UpdateAccessBar(m: m) { updates.finishAccessReview() }
         }
       } else {
         // The ones who get stuck here are the ones who need to say so.
@@ -51,6 +54,9 @@ struct RootView: View {
               .padding(12)
           }
       }
+    }
+    .onChange(of: !m.missingMicrophone && m.accessibility, initial: true) {
+      if !m.missingMicrophone && m.accessibility { updates.finishAccessReview() }
     }
     .sheet(isPresented: $feedback.isPresented) { FeedbackFormView(m: m, s: feedback).preferredColorScheme(.dark) }
     .sheet(isPresented: $updates.isPresented) { UpdateView(u: updates).preferredColorScheme(.dark) }

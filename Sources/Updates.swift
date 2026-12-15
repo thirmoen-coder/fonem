@@ -56,6 +56,7 @@ final class Updates: ObservableObject {
   /// What the last “Check Now” said.
   @Published var answer = ""
   @Published var isPresented = false
+  @Published var reviewAccess = false
 
   static let installLine = "curl -fsSL https://fonem.app/install.sh | zsh"
   private static let repo = "thirmoen-coder/fonem"
@@ -72,14 +73,28 @@ final class Updates: ObservableObject {
 
   // MARK: What is remembered between launches
 
-  private enum Key { static let checked = "oppdateringSjekket", found = "oppdateringFunnet", told = "oppdateringVarslet", toldWhen = "oppdateringVarsletNaar", from = "oppdatertFra" }
+  private enum Key { static let checked = "oppdateringSjekket", found = "oppdateringFunnet", told = "oppdateringVarslet", toldWhen = "oppdateringVarsletNaar", from = "oppdatertFra", lastRun = "sistKjorteVersjon" }
   private var memory: UserDefaults { .standard }
 
   // MARK: When
 
+  // Older versions only recorded in-app updates. Also cover a manual installation
+  // over an existing copy, but let onboarding handle a new installation.
+  static func shouldReviewAccess(from previous: String?, to current: String, onboarded: Bool,
+                                 microphone: Bool, accessibility: Bool) -> Bool {
+    guard onboarded, !microphone || !accessibility else { return false }
+    return previous.map { AppRelease.isNewer(current, than: $0) } ?? true
+  }
+
   /// Called once when the app has started.
   func start() {
     guard !Self.isTest else { return }
+    let previous = memory.string(forKey: Key.from) ?? memory.string(forKey: Key.lastRun)
+    reviewAccess = Self.shouldReviewAccess(from: previous, to: App.version, onboarded: Store.settings.value.onboardingDone,
+                                           microphone: Permissions.hasMicrophone, accessibility: Permissions.hasAccessibility)
+    // A login launch may never show the window. Keep the reminder pending
+    // until access is restored or the user dismisses it.
+    if !reviewAccess { memory.set(App.version, forKey: Key.lastRun) }
     if let found = memory.string(forKey: Key.found), let r = AppRelease(tag: found), AppRelease.isNewer(r.version, than: App.version) { available = r }
     if let old = memory.string(forKey: Key.from) {
       memory.removeObject(forKey: Key.from)
@@ -89,6 +104,12 @@ final class Updates: ObservableObject {
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 20) { self.tick() }
     timer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak self] _ in self?.tick() }
+  }
+
+  func finishAccessReview() {
+    guard reviewAccess else { return }
+    reviewAccess = false
+    if !Self.isTest { memory.set(App.version, forKey: Key.lastRun) }
   }
 
   private func tick() {
@@ -187,11 +208,11 @@ final class Updates: ObservableObject {
     step = .downloading
     Task {
       do {
-        let keepsAccess = try await Self.replace(Bundle.main.bundleURL) { s in await MainActor.run { self.step = s } }
+        _ = try await Self.replace(Bundle.main.bundleURL) { s in await MainActor.run { self.step = s } }
         await MainActor.run {
           if !Self.isTest { self.memory.set(App.version, forKey: Key.from) }
-          // macOS gave Accessibility to this exact build. Without this the switch stays on in System Settings without working.
-          if !keepsAccess, !Self.isTest { Permissions.forgetAccessibility() }
+          // A changed signature alone doesn't tell us which permissions macOS retained.
+          // Check on the next launch. Only reset access when the user asks for a repair.
           AppCore.relaunch()
         }
       } catch {
@@ -299,11 +320,13 @@ final class Updates: ObservableObject {
     return SecStaticCodeCheckValidity(code, [], own.requirement) == errSecSuccess
   }
 
-  /// Signed without a certificate, so every new version is a new app to macOS.
-  static let losesAccess: Bool = {
+  /// Local builds can use a self-signed certificate as well as an ad hoc signature.
+  /// Neither has the Apple team identifier that the distribution build will use.
+  static let hasSigningTeam: Bool = {
     var info: CFDictionary?
-    guard let own, SecCodeCopySigningInformation(own.code, [], &info) == errSecSuccess, let flags = (info as? [String: Any])?[kSecCodeInfoFlags as String] as? UInt32 else { return true }
-    return SecCodeSignatureFlags(rawValue: flags).contains(.adhoc)
+    guard let own, SecCodeCopySigningInformation(own.code, [], &info) == errSecSuccess,
+      let team = (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String else { return false }
+    return !team.isEmpty
   }()
 
   /// The same name the install line uses, so the download counter knows this is an update.
@@ -375,6 +398,41 @@ struct UpdateButton: View {
   }
 }
 
+/// Keep the tabs usable while the window polls macOS for changes to access.
+struct UpdateAccessBar: View {
+  @ObservedObject var m: AppModel
+  let close: () -> Void
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Image(systemName: "checkmark.shield").font(.title2).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(t("Sjekk tilgang etter oppdateringen")).font(.headline)
+        Text(m.accessAttempted && !m.accessibility
+             ? t("Er Tilgjengelighet allerede slått på? Velg Rett opp for å nullstille Fonems tilgang og slå den på igjen.")
+             : t("Velg det som mangler for å bruke diktering igjen."))
+          .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+      // The split view measures its minimum height with a very narrow proposal.
+      // Keep the explanation from wrapping into a column one character wide.
+      .frame(minWidth: 300, alignment: .leading)
+      Spacer(minLength: 4)
+      if m.missingMicrophone {
+        Button(t("Mikrofon")) { m.requestMicrophone() }
+      }
+      if !m.accessibility {
+        if m.accessAttempted { Button(t("Rett opp")) { m.fixAccessibility() } }
+        Button(t("Tilgjengelighet")) { m.requestAccessibility() }
+      }
+      Button(action: close) { Image(systemName: "xmark") }
+        .buttonStyle(.plain).accessibilityLabel(t("Lukk")).help(t("Lukk"))
+    }
+    .buttonStyle(.bordered)
+    .padding(.horizontal, 20).padding(.vertical, 12)
+    .background(.regularMaterial)
+  }
+}
+
 struct UpdateView: View {
   @ObservedObject var u: Updates
 
@@ -396,8 +454,8 @@ struct UpdateView: View {
       Text(t("Den nye utgaven hentes fra GitHub, og Fonem starter på nytt. Ordboka, snarveiene, historikken og innstillingene dine blir med videre."))
         .font(.system(size: 13))
         .fixedSize(horizontal: false, vertical: true)
-      if Updates.losesAccess {
-        Text(t("Etterpå må du slå på Tilgjengelighet for Fonem igjen. macOS krever det ved hver nye utgave, og kan spørre om mikrofonen på nytt."))
+      if !Updates.hasSigningTeam {
+        Text(t("Etter oppdateringen kan macOS be om tilgang til mikrofonen eller Tilgjengelighet på nytt. Fonem viser hvilke tillatelser som mangler."))
           .font(.system(size: 13))
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)

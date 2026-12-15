@@ -1038,7 +1038,26 @@ enum Tests {
     stitched("sentences in the opposite order are not mixed", "Vi må sende fakturaen for november til Kari. Ring henne først.", "Ring henne først. Vi må sende fakturaen for desember til Kari.", nil)
     light.language = "fr"
     await tidy("French keeps its space before a question mark", "Ça va ? Oui, très bien !", "Ça va ? Oui, très bien !")
+    light.language = "da"
+    await tidy("Danish rescheduling", "Vi flytter møde til fredag kl. 10.", "Vi flytter mødet til fredag kl. 10.")
+    await tidy("Danish question", "Kan du flytte møde til på torsdag?", "Kan du flytte mødet til på torsdag?")
+    await tidy("Danish time", "Hun flyttede møde til kl. 12.", "Hun flyttede mødet til kl. 12.")
+    for s in ["Jeg skal møde en kollega.", "Vi flytter et møde til fredag.", "Vi flytter mødet til fredag.",
+              "Vi flytter møde til København.", "Vi flytter møde til fredagsbaren."] {
+      await tidy("preserve Danish forms", s, s)
+    }
+    light.language = "sv"
+    await tidy("Swedish rescheduling", "Vi flyttar möte till fredag klockan tio.", "Vi flyttar mötet till fredag klockan tio.")
+    await tidy("Swedish question", "Kan du flytta möte till nästa tisdag?", "Kan du flytta mötet till nästa tisdag?")
+    for s in ["Vi har ett möte till.", "Vi flyttar ett möte till fredag.", "Vi flyttar mötet till fredag.",
+              "Vi flyttar möte till Malmö.", "Vi flyttar möte till fredagsfikat."] {
+      await tidy("preserve Swedish forms", s, s)
+    }
+    light.level = .off
+    await tidy("verbatim Swedish", "Vi flyttar möte till fredag.", "Vi flyttar möte till fredag.")
+    light.level = .light
     light.language = "no"
+    await tidy("Norwegian never uses the Danish rule", "Vi flytter møte til fredag.", "Vi flytter møte til fredag.")
     await tidy("the sentence goes on after a quote", "Hun sa «kom hit!» og gikk ut igjen.", "Hun sa «kom hit!» og gikk ut igjen.")
     await tidy("the comma after ja stays", "Ja, eh, det er greit for meg.", "Ja, det er greit for meg.")
     await tidy("ordinals keep their commas", "Vi ble nummer 1., 2. og 3. i går.", "Vi ble nummer 1., 2. og 3. i går.")
@@ -1048,6 +1067,15 @@ enum Tests {
     await tidy("counting is not a list", "Jeg teller en, to, tre, og så løper vi.", "Jeg teller en, to, tre, og så løper vi.")
     light.level = .light
     // New versions: numbers are compared as numbers, and a half-finished release is not offered.
+    for (previous, onboarded, mic, access, expected) in [
+      (nil as String?, false, false, false, false), (nil, true, true, false, true),
+      ("1.3.1", true, false, false, true), ("1.3.1", true, true, false, true),
+      ("1.3.1", true, false, true, true), ("1.3.1", true, true, true, false),
+      ("1.3.2", true, false, false, false), ("1.4", true, false, false, false)
+    ] {
+      let show = Updates.shouldReviewAccess(from: previous, to: "1.3.2", onboarded: onboarded, microphone: mic, accessibility: access)
+      check("access review after \(previous ?? "first start") mic=\(mic) accessibility=\(access)", "\(show)", "\(expected)")
+    }
     for (new, old, expected) in [("1.10", "1.9", true), ("1.2", "1.2.0", false), ("v1.2.1", "1.2", true), ("1.1", "1.2", false), ("2", "1.9.9", true), ("", "1.2", false), ("1.2-beta", "1.1", false), ("nightly", "1.1", false)] {
       check("version \(new) newer than \(old)", "\(AppRelease.isNewer(new, than: old))", "\(expected)")
     }
@@ -2899,7 +2927,7 @@ extension Tests {
       let latest = await Updates.latest()
       print("on the server: \(latest?.version ?? "-") · this: \(App.version) · newer: \(latest.map { AppRelease.isNewer($0.version, than: App.version) } ?? false)")
       var got = "ok"
-      do { print("keeps its access: \(try await Updates.replace(app) { _ in }) · signed without a certificate: \(Updates.losesAccess)") } catch { got = (error as? Updates.Failure).map { "\($0)" } ?? "\(error)" }
+      do { print("same signing requirement: \(try await Updates.replace(app) { _ in }) · has signing team: \(Updates.hasSigningTeam)") } catch { got = (error as? Updates.Failure).map { "\($0)" } ?? "\(error)" }
       let after = version()
       let left = ((try? FileManager.default.contentsOfDirectory(atPath: app.deletingLastPathComponent().path)) ?? []).filter { $0.hasPrefix(".fonem-oppdatering") }
       let ok = got == expected && (got == "ok" ? after != before && after == latest?.version : after == before) && left.isEmpty

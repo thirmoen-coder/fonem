@@ -19,26 +19,30 @@
 #                  remembers the permissions (microphone, accessibility)
 #                  from build to build.
 #    FONEM_SIGNER=-            always ad hoc.
-#    FONEM_SIGNER="<name>"     exactly this certificate. Tools/release.sh uses
-#                              the one called "Fonem" for every release.
+#    FONEM_SIGNER="<name>"     exactly this certificate (or SHA-1 fingerprint).
 #
-#  Notarization: if the app is signed with "Developer ID Application" and
-#  FONEM_NOTAR is the name of a keychain profile created with
-#  "xcrun notarytool store-credentials", the DMG file is sent to Apple
-#  and stapled. Without that the file is not notarized: on another Mac it
-#  must be approved the first time (Privacy & Security → Open Anyway).
+#  Set FONEM_NOTAR to a notarytool keychain profile for Developer ID builds
+#  in build/apple/. The app and, if built, DMG must both pass notarization.
+#  Tools/release.sh notarize also prepares the downloadable ZIP.
 # ============================================================
 set -euo pipefail
 cd "${0:A:h}"
 
 NAME="Fonem"
 BUNDLE_ID="app.fonem.Fonem"
-VERSION="1.3.1"
+VERSION="1.3.2"
 BUILD_NUMBER="$(date +%Y%m%d%H%M)"
 MIN_MACOS="15.0"
 # Built with the tools from macOS 26 or later, which know Liquid Glass and the language model in macOS.
 MIN_SDK="26.0"
 OUT="build"
+source Tools/apple-signing.sh
+REQUESTED="${FONEM_SIGNER:-}"
+if [[ -v FONEM_NOTAR ]]; then
+  REQUESTED="$(fonem_developer_id)"
+  fonem_check_profile
+  OUT="$OUT/apple"
+fi
 APP="$OUT/$NAME.app"
 TARGET="${1:-all}"
 
@@ -170,7 +174,6 @@ plutil -lint -s "$APP/Contents/Resources/en.lproj/InfoPlist.strings" "$APP/Conte
 
 # Sign from the inside out: the framework first, then the app.
 # Developer ID is preferred (can be notarized), then Apple Development, otherwise ad hoc.
-REQUESTED="${FONEM_SIGNER:-}"
 if [[ "$REQUESTED" == "-" ]]; then
   SIGNER_ID=""
 elif [[ -n "$REQUESTED" ]]; then
@@ -181,22 +184,37 @@ else
   [[ -z "$SIGNER_ID" ]] && SIGNER_ID="$(print -r -- "$IDENTITIES" | awk -F'"' '/Apple Development/ {print $2; exit}')"
 fi
 # With Developer ID: hardened runtime and a timestamp, which notarization requires.
+DEVELOPER_ID=0
+if [[ -v FONEM_NOTAR || "$SIGNER_ID" == Developer\ ID\ Application* ]]; then
+  DEVELOPER_ID=1
+elif [[ "$SIGNER_ID" =~ '^[[:xdigit:]]{40}$' ]] && fonem_developer_id >/dev/null 2>&1; then
+  DEVELOPER_ID=1
+fi
 EXTRA=(--timestamp=none)
-[[ "$SIGNER_ID" == Developer\ ID\ Application* ]] && EXTRA=(--timestamp --options runtime --entitlements Tools/Fonem.entitlements)
+APP_EXTRA=()
+if (( DEVELOPER_ID )); then
+  EXTRA=(--timestamp --options runtime)
+  APP_EXTRA=(--entitlements Tools/Fonem.entitlements)
+fi
 sign() {
   if [[ -n "$SIGNER_ID" ]]; then
-    if codesign --force "${EXTRA[@]}" --sign "$SIGNER_ID" "$@" 2>/dev/null; then return 0; fi
+    if codesign --force "${EXTRA[@]}" --sign "$SIGNER_ID" "$@"; then return 0; fi
     if [[ -n "$REQUESTED" ]]; then
       echo "✗ Could not sign with \"$SIGNER_ID\" (FONEM_SIGNER)." >&2
       exit 1
     fi
   fi
   SIGNER_ID=""
-  codesign --force --sign - "$@"
+  codesign --force --sign - "${@[-1]}"
 }
 sign "$APP/Contents/Frameworks/whisper.framework/Versions/A"
-sign "$APP"
+sign "${APP_EXTRA[@]}" "$APP"
 codesign --verify --strict --deep "$APP"
+if [[ -v FONEM_NOTAR ]]; then
+  fonem_verify_developer_id "$APP/Contents/Frameworks/whisper.framework/Versions/A" "$SIGNER_ID"
+  fonem_verify_developer_id "$APP" "$SIGNER_ID"
+  fonem_notarize "$APP"
+fi
 if [[ -n "$SIGNER_ID" ]]; then echo "  signed with certificate (${SIGNER_ID%% \(*})"; else echo "  signed locally (ad hoc)"; fi
 echo "  $(du -sh "$APP" | cut -f1)"
 
@@ -230,7 +248,7 @@ tiffutil -cathidpicheck "$OUT/obj/bak1.png" "$OUT/obj/bak2.png" -out "$OUT/dmg/.
 # First a writable image, so Finder can lay out the window.
 RW="$OUT/obj/rw.dmg"
 rm -f "$RW"
-hdiutil detach "/Volumes/$NAME" -quiet 2>/dev/null || true
+[[ ! -e "/Volumes/$NAME" ]] || { echo "✗ Eject /Volumes/$NAME before creating the disk image." >&2; exit 1; }
 hdiutil create -quiet -volname "$NAME" -srcfolder "$OUT/dmg" -fs HFS+ -format UDRW -ov "$RW"
 rm -rf "$OUT/dmg"
 hdiutil attach "$RW" -quiet -noautoopen
@@ -267,7 +285,7 @@ hdiutil detach "/Volumes/$NAME" -quiet || { sleep 2; hdiutil detach "/Volumes/$N
 hdiutil convert "$RW" -quiet -format UDZO -imagekey zlib-level=9 -ov -o "$DMG"
 rm -f "$RW"
 if [[ -n "$SIGNER_ID" ]]; then
-  if [[ "$SIGNER_ID" == Developer\ ID\ Application* ]]; then
+  if (( DEVELOPER_ID )); then
     codesign --force --timestamp --sign "$SIGNER_ID" "$DMG"
   else
     codesign --force --timestamp=none --sign "$SIGNER_ID" "$DMG" 2>/dev/null || true
@@ -275,12 +293,10 @@ if [[ -n "$SIGNER_ID" ]]; then
 fi
 hdiutil verify -quiet "$DMG"
 
-# Notarization with Apple: only with Developer ID and a saved profile.
-if [[ "$SIGNER_ID" == Developer\ ID\ Application* && -n "${FONEM_NOTAR:-}" ]]; then
-  echo "▸ Notarizing with Apple (can take a few minutes)"
-  xcrun notarytool submit "$DMG" --keychain-profile "$FONEM_NOTAR" --wait
-  xcrun stapler staple "$DMG"
-  echo "  notarized and stapled"
+if [[ -v FONEM_NOTAR ]]; then
+  fonem_verify_developer_id "$DMG" "$SIGNER_ID"
+  fonem_notarize "$DMG"
+  hdiutil verify -quiet "$DMG"
 fi
 shasum -a 256 "$DMG" | awk '{print "  sha256 " $1}'
 echo "✓ $DMG  ($(du -sh "$DMG" | cut -f1))"

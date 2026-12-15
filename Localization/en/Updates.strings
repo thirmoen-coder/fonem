@@ -12,7 +12,10 @@
 "Senere" = "Later";
 "Se hva som er nytt" = "What’s New";
 "Den nye utgaven hentes fra GitHub, og Fonem starter på nytt. Ordboka, snarveiene, historikken og innstillingene dine blir med videre." = "The new version is downloaded from GitHub, and Fonem restarts. Your dictionary, snippets, history and settings come along.";
-"Etterpå må du slå på Tilgjengelighet for Fonem igjen. macOS krever det ved hver nye utgave, og kan spørre om mikrofonen på nytt." = "Afterwards you need to turn on Accessibility for Fonem again. macOS requires it for every new version, and may ask about the microphone again.";
+"Etter oppdateringen kan macOS be om tilgang til mikrofonen eller Tilgjengelighet på nytt. Fonem viser hvilke tillatelser som mangler." = "After the update, macOS may ask for microphone or Accessibility access again. Fonem will show which permissions are missing.";
+"Sjekk tilgang etter oppdateringen" = "Check access after the update";
+"Velg det som mangler for å bruke diktering igjen." = "Restore the missing permissions to use dictation again.";
+"Er Tilgjengelighet allerede slått på? Velg Rett opp for å nullstille Fonems tilgang og slå den på igjen." = "Is Accessibility already on? Choose Fix to reset access for Fonem, then turn it back on.";
 "Kopier linja" = "Copy Line";
 "Laster ned …" = "Downloading…";
 "Installerer …" = "Installing…";

@@ -407,6 +407,15 @@ enum Cleanup {
     for line in s.components(separatedBy: "\n") {
       var t = line
       t = replace(t, #"[ \t]+"#, " ")
+      // Turbo can lose the weak final t when rescheduling a meeting. Require
+      // a direct object and a new time. Leave articles, verbs and locations alone.
+      if language == "da", t.contains(" møde til ") {
+        let time = #"(?:på )?(?:næste )?(?:mandag|tirsdag|onsdag|torsdag|fredag|lørdag|søndag)|i morgen|klokken|kl(?=\. \d)"#
+        t = replace(t, #"\b((?i:flytte(?:r|de|t)?) møde)(?= til (?:\#(time))\b)"#, "$1t")
+      } else if language == "sv", t.contains(" möte till ") {
+        let time = #"(?:på )?(?:nästa )?(?:måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)|i ?morgon|klockan|kl(?=\. \d)"#
+        t = replace(t, #"\b((?i:flytta(?:r|de|t)?) möte)(?= till (?:\#(time))\b)"#, "$1t")
+      }
       // «.env», «:)» and «:30» keep their space.
       // In French there is a space before «?», «!», «;» and «:».
       t = replace(t, french ? #"\s+([,.](?![\p{L}\p{N}]))"# : #"\s+([,!?;]|[.:](?![\p{L}\p{N})]))"#, "$1")
