@@ -1,7 +1,6 @@
 /* Nedlasting.swift */
 
 /* Feil når en talemodell lastes ned */
-"Tjeneren svarte {1}. Prøv igjen senere." = "The server responded with {1}. Try again later.";
-"Modellfilen bestod ikke kontrollen. Prøv å laste den ned på nytt." = "The model file failed verification. Try downloading it again.";
+"Ingen av kildene kunne levere riktig modellfil. Prøv igjen senere." = "No source provided the correct model file. Try again later.";
 "Kunne ikke lagre modellen: {1}" = "Couldn’t save the model: {1}";
 "Nedlastingen stoppet: {1}" = "The download stopped: {1}";

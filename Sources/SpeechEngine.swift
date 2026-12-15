@@ -32,13 +32,13 @@ enum ModelCatalog {
       id: "nb-large", name: "NB-Whisper Large (full)",  // lang: ok
       details: t("Samme modell uten komprimering. Marginalt mer presis, bruker tre ganger så mye minne."),
       fileName: "nb-whisper-large.bin",
-      address: "https://huggingface.co/NbAiLab/nb-whisper-large/resolve/main/ggml-model.bin",
+      address: "https://huggingface.co/NbAiLab/nb-whisper-large/resolve/8c6249fdeeb4dcd05e5735a4c39640607eb6e4ac/ggml-model.bin",
       megabyte: 3095, norwegian: true, recommended: false),
     ModelInfo(
       id: "nb-medium-q5", name: "NB-Whisper Medium",  // lang: ok
       details: t("Mindre norsk modell. Raskest, litt flere feil på vanskelige ord."),
       fileName: "nb-whisper-medium-q5_0.bin",
-      address: "https://huggingface.co/NbAiLab/nb-whisper-medium/resolve/main/ggml-model-q5_0.bin",
+      address: "https://huggingface.co/NbAiLab/nb-whisper-medium/resolve/0ed074d5985bd56ca4140159a9dbffbc3fb5117e/ggml-model-q5_0.bin",
       megabyte: 539, norwegian: true, recommended: false),
     ModelInfo(
       id: "da-edda-q5", name: "Edda v0.2",  // lang: ok
@@ -74,7 +74,7 @@ enum ModelCatalog {
 
   /// Called on a background queue before installation or first use.
   static func usableFile(_ url: URL, for m: ModelInfo) -> Bool {
-    ModelIntegrity.accepts(url, for: m, verify: true)
+    ModelIntegrity.accepts(url, for: m, verify: true, cacheResult: url.standardizedFileURL == path(m).standardizedFileURL)
   }
   static var installedModels: [ModelInfo] { all.filter(isInstalled) }
 }

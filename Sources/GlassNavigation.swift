@@ -367,6 +367,8 @@ struct GlassShell: View {
         }
         VStack(spacing: 0) {
           GlassMasthead(m: m, state: state, page: page, compact: compact, wide: screen.width >= 1080).id(scheme)
+            // Page scroll views can extend under the title bar and intercept clicks on the tabs.
+            .zIndex(1)
           if page == .home {
             ZStack(alignment: .trailing) {
               GlassWorkspace(size: screen, inset: state.history ? panel + 13 : 0, m: m, state: state)

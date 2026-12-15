@@ -151,6 +151,7 @@ final class AppModel: ObservableObject {
   @Published var pillHidden = false
   @Published var downloading: String?
   @Published var downloadProgress: Double = 0
+  @Published var usingBackup = false
   @Published var downloadError: String?
   @Published var statistics = Statistics()
   @Published var numbers = KeyStats()
@@ -230,6 +231,7 @@ final class AppModel: ObservableObject {
     new(\.pillHidden, Overlay.shared.isPillHidden)
     let n = ModelDownloader.shared
     new(\.downloading, n.active)
+    new(\.usingBackup, n.usingBackup)
     new(\.downloadProgress, n.active == nil ? 0 : n.progress)
     new(\.downloadError, n.failure)
     if phase != .idle, meter.isOn { stopMicTest() }

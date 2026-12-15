@@ -536,6 +536,9 @@ struct ModelRow: View {
           .foregroundStyle(.white.opacity(0.64))
           .fixedSize(horizontal: false, vertical: true)
         if isDownloading {
+          if m.usingBackup {
+            Text(t("Henter fra en alternativ kilde …")).font(.caption)
+          }
           HStack(spacing: 10) {
             ProgressView(value: m.downloadProgress)
               .progressViewStyle(.linear)
@@ -598,7 +601,7 @@ struct ModelTab: View {
         ModelRow(m: m, s: s)
       }
     }
-    HelpText(t("Velg Edda for dansk og KB-Whisper for svensk. Med automatisk språkvalg kan Fonem bruke disse modellene når de er lastet ned og språket er tydelig. Modellene hentes fra Hugging Face og kjører lokalt."))
+    HelpText(t("Velg Edda for dansk og KB-Whisper for svensk. Med automatisk språkvalg kan Fonem bruke disse modellene når de er lastet ned og språket er tydelig. Modellene hentes fra Hugging Face eller Fonems reservekopi på GitHub og kjører lokalt."))
       .padding(.top, 10)
 
     Caption(t("Minne"))

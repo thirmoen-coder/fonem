@@ -185,4 +185,6 @@
 "Anbefalt for {1}" = "Recommended for {1}";
 "{1} er trent på dette språket. Den bruker {2} på Macen." = "{1} is trained on this language. It uses {2} on your Mac.";
 "Bytt til {1}" = "Switch to {1}";
-"Velg Edda for dansk og KB-Whisper for svensk. Med automatisk språkvalg kan Fonem bruke disse modellene når de er lastet ned og språket er tydelig. Modellene hentes fra Hugging Face og kjører lokalt." = "Choose Edda for Danish and KB-Whisper for Swedish. Automatic detection can use these models when they are downloaded and the language is clear. Models are downloaded from Hugging Face and run locally.";
+"Velg Edda for dansk og KB-Whisper for svensk. Med automatisk språkvalg kan Fonem bruke disse modellene når de er lastet ned og språket er tydelig. Modellene hentes fra Hugging Face eller Fonems reservekopi på GitHub og kjører lokalt." = "Choose Edda for Danish and KB-Whisper for Swedish. Automatic detection can use these models when they are downloaded and the language is clear. Models download from Hugging Face or Fonem’s backup on GitHub and run locally.";
+
+"Henter fra en alternativ kilde …" = "Downloading from another source…";

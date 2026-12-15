@@ -32,7 +32,8 @@ your Mac.
 ## Downloaded by the app on first run
 
 The speech models are not part of the app bundle. Fonem downloads the one you
-choose from Hugging Face and stores it in
+choose from Hugging Face and can use a verified copy from Fonem’s GitHub
+releases if needed. The app checks its size and SHA-256 before installing it in
 `~/Library/Application Support/Fonem/Modeller`.
 
 ### NB-Whisper (Norwegian)
@@ -54,7 +55,7 @@ choose from Hugging Face and stores it in
 - From: https://huggingface.co/ggerganov/whisper.cpp (ggml conversion of
   https://huggingface.co/openai/whisper-large-v3 and
   https://huggingface.co/openai/whisper-large-v3-turbo)
-- By: OpenAI.
+- By: OpenAI. Copyright (c) 2022 OpenAI.
 - License: MIT.
 
 ## Used by the website

@@ -15,7 +15,7 @@ import SwiftUI
 //    Fonem --stille --test-okt file.wav [--scenario hold|handsfri|laas|esc|esc-angre|tapp|forstyrret|
 //                                       to|ingen-tale|esc-behandler|esc-behandler-angre]
 //                                       (a full dictation in the real app, with audio from a file)
-//    FONEM_DATA=<empty folder> Fonem --test-nedlasting turbo-q5 <url> [audio.wav] [--sprak no]
+//    FONEM_DATA=<empty folder> Fonem --test-nedlasting turbo-q5 <url> [audio.wav] [--sprak no] [--reserve <url>] [--katalog <url>]
 //                                       [--vent-feil | --avbryt]
 //                                       (first run: fetch model, save, load and transcribe)
 //    FONEM_DATA=<empty folder> FONEM_TILBAKEMELDING=<url> Fonem --test-tilbakemelding ok|busy|server|offline
@@ -439,19 +439,30 @@ enum Tests {
     }
     func files() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: Paths.models.path)) ?? []).sorted() }
     print("Data folder: \(Paths.support.path)")
-    print("Model folder before: \(files())")
+    let before = files()
+    print("Model folder before: \(before)")
+    if before.contains(m.fileName) { _ = ModelCatalog.usableFile(ModelCatalog.path(m), for: m) }
     guard !ModelCatalog.isInstalled(m) else {
       print("✗ the model is already there — use an empty folder")
       exit(2)
     }
     let n = ModelDownloader.shared
-    n.testURL = url
+    n.testSources = [ModelSource(parts: [url])]
+    let args = CommandLine.arguments
+    if let index = args.firstIndex(of: "--reserve"), index + 1 < args.count {
+      let parts = args[index + 1].split(separator: "|").compactMap { URL(string: String($0)) }
+      var source = ModelSource(parts: parts)
+      if let k = args.firstIndex(of: "--katalog"), k + 1 < args.count { source.catalogue = URL(string: args[k+1]) }
+      n.testSources?.append(source)
+    }
     var started = false
+    var sawBackup = false
     var lastTier = -1
     let t0 = Date()
     n.onChanged = {
       if n.active != nil {
         started = true
+        if n.usingBackup && !sawBackup { print("BACKUP"); sawBackup = true; lastTier = -1 }
         let tier = Int(n.progress * 4)
         if tier != lastTier {
           lastTier = tier
@@ -467,7 +478,7 @@ enum Tests {
       if expectFailure || cancel {
         let message = n.failure
         print("Message: \(message ?? "ingen")")
-        let ok = !installed && files().isEmpty && (expectFailure ? message != nil : message == nil)
+        let ok = !installed && files() == before && (expectFailure ? message != nil : message == nil)
         print(ok ? "✓ passed" : "✗ failed")
         exit(ok ? 0 : 1)
       }

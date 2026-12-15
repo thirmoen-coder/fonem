@@ -1,0 +1,21 @@
+name: Verify and stage speech model backups
+on:
+  workflow_dispatch:
+
+# Manual only. The script can add verified files to a draft, never publish a release.
+permissions:
+  contents: write
+concurrency: fonem-model-backup-v1
+jobs:
+  backup:
+    if: github.repository == 'thirmoen-coder/fonem' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify pinned model files and upload to the unpublished model release
+        run: python3 Tools/model-backup.py --stage
+        env:
+          GH_TOKEN: ${{ github.token }}
