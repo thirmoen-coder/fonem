@@ -594,8 +594,11 @@ final class Dictation {
       await Self.finishChunks(o)
       // Long dictations: ask the language model where a new topic starts (it only answers with numbers).
       var hints: [String: Set<Int>] = [:]
-      if !o.command, !o.isCancelled {
-        let atStart = Paster.focus()
+      let pressure = DictationPerformance.underPressure
+      let elapsed = Date().timeIntervalSince(o.processingStart ?? Date())
+      if !o.command, !o.isCancelled, o.settings.paragraphs, o.settings.cleanup == .smart,
+        DictationPerformance.shouldSuggestParagraphs(pressure: pressure, elapsed: elapsed) {
+        let atStart = Paster.focus(includeField: false)
         var config = CleanupConfig(o.settings, category: atStart.category)
         if AppCategories.isSingleLine(atStart.bundleID) { config.paragraphs = false }
         hints = await Cleanup.paragraphHints(Self.joinChunks(o.result.0), config)
@@ -604,10 +607,17 @@ final class Dictation {
       if let before {
         await before.value
         // The app must have fetched the first text before the next one is put on the clipboard.
-        try? await Task.sleep(for: .milliseconds(350))
+        while !Task.isCancelled {
+          let remaining = await MainActor.run { Paster.remainingPasteDelay() }
+          if remaining <= 0 { break }
+          try? await Task.sleep(for: .seconds(remaining))
+        }
       }
       // Where the text should go is read at the very end: you may have switched fields while you were speaking.
+      let focusStart = Date()
       let focus = Paster.focus()
+      let focusMs = Int(Date().timeIntervalSince(focusStart) * 1000)
+      DictationPerformance.logger.notice("stopToCleanupMs=\(Int(elapsed * 1000)) focusMs=\(focusMs) pressure=\(pressure)")
       let finalHints = hints
       await MainActor.run { Dictation.shared.finish(o, focus, finalHints) }
     }

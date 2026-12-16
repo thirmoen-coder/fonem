@@ -415,7 +415,7 @@ enum Tests {
     }
     if arg.contains("--test-rydding") {
       Task.detached {
-        let ok = await testCleanup(rulesOnly: arg.contains("--bare-regler"))
+        let ok = await testCleanup(rulesOnly: arg.contains("--bare-regler"), localOnly: arg.contains("--uten-sprakmodell"))
         SpeechEngine.shared.shutDown()
         exit(ok ? 0 : 1)
       }
@@ -2310,8 +2310,8 @@ enum Tests {
           after(secs + 0.5) {
             keyStroke(false)
             waitForIdle(maximum: 40) {
-              // The clipboard is restored 0.9 s after pasting.
-              after(1.8) {
+              // Allow for the longer clipboard lease under memory pressure.
+              after(13.0) {
                 clockFormatter.invalidate()
                 var failure: [String] = []
                 if phases != ["tar-opp", "behandler", "hvile"] { failure.append("the phases were \(phases)") }
@@ -2357,7 +2357,7 @@ enum Tests {
         after(secs + 0.5) {
           keyStroke(false)
           waitForIdle(maximum: 40) {
-            after(1.8) {
+            after(13.0) {
               clockFormatter.invalidate()
               var failure: [String] = []
               if phases != ["tar-opp", "behandler", "hvile"] { failure.append("the phases were \(phases)") }
@@ -2733,7 +2733,7 @@ enum Tests {
     var config: (inout CleanupConfig) -> Void = { _ in }
   }
 
-  static func testCleanup(rulesOnly: Bool) async -> Bool {
+  static func testCleanup(rulesOnly: Bool, localOnly: Bool) async -> Bool {
     let tests: [CleanupTest] = [
       // Self-corrections and filler words
       CleanupTest(input: "Ehm, hei Andreas, jeg har sett på tallene fra Black Week, og vi endte på rundt 2,4 millioner, nei vent, 2,6 millioner i omsetning. Eh, kan du sende meg en oppdatert oversikt over lageret før fredag?",
@@ -2804,6 +2804,7 @@ enum Tests {
     print("Language model: \(LanguageModel.status)\n")
     for (i, test) in tests.enumerated() {
       var o = CleanupConfig()
+      o.useLanguageModel = !localOnly
       o.level = rulesOnly ? .light : .smart
       test.config(&o)
       let t0 = Date()

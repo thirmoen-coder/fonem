@@ -17,6 +17,7 @@ enum AppCategory: String, Codable {
 }
 
 struct CleanupConfig {
+  var useLanguageModel = true
   var level: CleanupLevel = .smart
   var language: String = "no"
   var style: WritingStyle = .formal
@@ -71,22 +72,59 @@ enum Cleanup {
     t = tidyUp(t, french: language == "fr", language: language, wordLists: wordLists)
     if wordLists, o.level == .smart { t = t.components(separatedBy: "\n").map(spokenList).joined(separator: "\n") }
 
-    if o.level == .smart, wordLists, LanguageModel.isAvailable {
+    if o.level == .smart, wordLists {
       // Each paragraph on its own, so the line breaks the speaker asked for stay untouched.
       var paragraphs: [String] = []
       for divide in t.components(separatedBy: "\n") {
         if !needsSmart(divide) || ParagraphSplitter.isListLine(divide) { paragraphs.append(divide); continue }
-        paragraphs.append(await smart(divide, language: o.language))
+        let fallback = localCorrection(divide, language: o.language, fillers: o.removeFillerWords)
+        if !o.useLanguageModel || (fallback != divide && DictationPerformance.underPressure) || !LanguageModel.isAvailable {
+          paragraphs.append(fallback)
+        } else {
+          paragraphs.append(await smart(divide, language: o.language, fillers: o.removeFillerWords))
+        }
       }
       t = paragraphs.joined(separator: "\n")
     }
     return t
   }
 
+  /// Keep both alternatives unless the speaker explicitly replaces a weekday
+  /// with another weekday or repeats the same unit after a corrected amount.
+  static func localCorrection(_ line: String, language: String, fillers: Bool) -> String {
+    guard !line.contains(where: { "«»“”\"\u{0060}".contains($0) }) else { return line }
+    let day: String, marker: String, unit: String, prep: String
+    var result = line
+    switch SpeechLanguage.instruction(language, text: line) {
+    case .norwegian:
+      prep = "på"
+      day = "(?:mandag|tirsdag|onsdag|torsdag|fredag|lørdag|søndag)"
+      marker = #"(?:nei,? vent|eller jeg mener|eller rettere sagt)"#
+      unit = "(?:kroner|millioner|milliarder|prosent)"
+      // A single “liksom” can be intentional. Require a second hesitation.
+      if fillers, line.lowercased().contains(" på en måte ") {
+        result = replace(line, #"\b(må|skal|bør|kan|vil) liksom (?=\p{L})"#, "$1 ", caseInsensitive: true)
+      }
+    case .english:
+      prep = "on"
+      day = "(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
+      marker = #"(?:no,? wait|or rather|or I mean)"#
+      unit = "(?:dollars|pounds|million|billion|percent)"
+    case .noChange: return line
+    }
+    guard hasCorrection(result) else { return result }
+    let link = ", " + marker + ",? "
+    result = replace(result, #"\b("# + prep + ") " + day + link + "(?:" + prep + " )?(" + day + #")(?![\p{L}\p{N}-])"#, "$1 $2", caseInsensitive: true)
+    guard !exists(result.lowercased(), #"\b(?:minus|pluss|plus|negative|negativ) [0-9]"#) else { return result }
+    let amount = #"[0-9]+(?:[.,][0-9]+)?"#
+    // Don't match a suffix of a grouped number, signed amount or range.
+    return replace(result, #"(?:^|(?<=\p{L} ))"# + amount + " (" + unit + ")" + link + "(" + amount + #" \1)(?![\p{L}\p{N}-])"#, "$2", caseInsensitive: true)
+  }
+
   /// Sends only the sentences that need it to the language model, with the sentence in front of them when the speaker
   /// is taking something back. The rest goes through untouched, and the answer comes sooner.
-  static func smart(_ line: String, language: String) async -> String {
-    func ask(_ s: String) async -> String { await LanguageModel.cleanUp(s, language: language) ?? s }
+  static func smart(_ line: String, language: String, fillers: Bool) async -> String {
+    func ask(_ s: String) async -> String { await LanguageModel.cleanUp(s, language: language) ?? localCorrection(s, language: language, fillers: fillers) }
     if exists(line, listMarkers) { return await ask(line) }
     let s = ParagraphSplitter.sentences(line)
     var needs = s.map(needsSmart)
@@ -134,7 +172,7 @@ enum Cleanup {
   /// Asks the language model where a new topic starts in the long lines. The answer is only sentence numbers
   /// and is used as hints for `finish`. Empty when the model is not in use or does not answer.
   static func paragraphHints(_ text: String, _ o: CleanupConfig) async -> [String: Set<Int>] {
-    guard o.paragraphs, o.level == .smart, LanguageModel.isAvailable else { return [:] }
+    guard o.paragraphs, o.level == .smart, o.useLanguageModel, LanguageModel.isAvailable else { return [:] }
     var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !t.isEmpty else { return [:] }
     t = applyDictionary(t, o.dictionary)

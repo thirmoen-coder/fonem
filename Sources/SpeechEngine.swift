@@ -1,5 +1,21 @@
 import Foundation
 import whisper
+import os
+
+enum DictationPerformance {
+  static let logger = Logger(subsystem: "app.fonem", category: "latency")
+
+  // Query at use time, including when the Mac was already under pressure at launch.
+  static var underPressure: Bool {
+    var level: Int32 = 0
+    var size = MemoryLayout.size(ofValue: level)
+    return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 && level >= 2
+  }
+
+  static func shouldSuggestParagraphs(pressure: Bool, elapsed: TimeInterval) -> Bool {
+    !pressure && elapsed < 3
+  }
+}
 
 // ============================================================
 //  The speech engine: whisper.cpp with Metal, the model is kept in memory.
@@ -175,7 +191,8 @@ final class SpeechEngine: @unchecked Sendable {
     ko.async {
       do {
         try self.ensureLoaded(id)
-        self.ensureSupport(support)
+        // ask() still loads the witness when required for omissions or English words.
+        if !DictationPerformance.underPressure { self.ensureSupport(support) }
         done?(nil)
       } catch { done?(error) }
     }
@@ -573,7 +590,7 @@ final class SpeechEngine: @unchecked Sendable {
   }
 
   private func ensureLoaded(_ id: String) throws {
-    if ctx != nil, loadedModel == id { return }
+    if ctx != nil, loadedModel == id { lastUsed = Date(); return }
     guard let m = ModelCatalog.find(id) else { throw EngineError.modelMissing(id) }
     guard ModelCatalog.isInstalled(m) else { throw EngineError.modelMissing(m.name) }
     guard ModelCatalog.usableFile(ModelCatalog.path(m), for: m) else { throw EngineError.invalidModel(m.name) }
