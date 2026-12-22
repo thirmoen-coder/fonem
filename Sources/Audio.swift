@@ -34,6 +34,8 @@ enum AudioDevices {
       guard hasInput(id), let uid = text(id, kAudioDevicePropertyDeviceUID), let name = text(id, kAudioObjectPropertyName) else { continue }
       // Aggregate devices the system creates itself are just noise in the list.
       if uid.hasPrefix("CADefaultDeviceAggregate") || name.hasPrefix("CADefaultDeviceAggregate") { continue }
+      // Fonem's own, for the audio from the Mac in a meeting.
+      if uid.hasPrefix("app.fonem.mote.") { continue }
       let transport = numbers(id, kAudioDevicePropertyTransportType) ?? 0
       out.append(AudioDevice(
         uid: uid, name: name,
@@ -80,6 +82,15 @@ enum AudioDevices {
       let uid = text(id, kAudioDevicePropertyDeviceUID)
     else { return nil }
     return inputs().first { $0.uid == uid }
+  }
+
+  /// What the Mac plays sound on.
+  static func defaultOutputUID() -> String? {
+    var adr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var id = AudioDeviceID(kAudioObjectUnknown)
+    var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &adr, 0, nil, &size, &id) == noErr, id != kAudioObjectUnknown else { return nil }
+    return AudioProcesses.text(id, kAudioDevicePropertyDeviceUID)
   }
 
   static func hasInput(_ id: AudioDeviceID) -> Bool {
@@ -181,6 +192,9 @@ final class Recorder: @unchecked Sendable {
   /// In a meeting you may have muted the microphone yourself. Then no other is to take over.
   var replaceSilent = true
 
+  /// In a call no headphones are opened as a stand-in: their sound would get worse for the one listening.
+  var avoidWireless = false
+
   /// The microphone the audio comes from right now, or came from last.
   var microphoneName: String { lock.lock(); defer { lock.unlock() }; return currentName }
   private var currentName = ""
@@ -256,7 +270,7 @@ final class Recorder: @unchecked Sendable {
     } else {
       do { try main.start(timeout: main.isSlow ? 8 : 4) } catch {
         // The chosen one does not start. Better another microphone than none.
-        guard let d = MicChoice.cover(for: main.uid, quick: false), let other = MicStream(d) else {
+        guard let d = MicChoice.cover(for: main.uid, quick: avoidWireless), let other = MicStream(d) else {
           halt()
           throw error
         }
@@ -329,7 +343,7 @@ final class Recorder: @unchecked Sendable {
         old?.stop()
         fresh.startInBackground()
       case .startCover:
-        guard let d = MicChoice.cover(for: wanted, quick: false), let s = MicStream(d) else { continue }
+        guard let d = MicChoice.cover(for: wanted, quick: avoidWireless), let s = MicStream(d) else { continue }
         log("The microphone gives no audio — another steps in")
         lock.lock()
         let current = active && round == number && streams[s.uid] == nil

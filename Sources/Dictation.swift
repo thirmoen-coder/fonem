@@ -15,7 +15,7 @@ import AppKit
 
 /// The message shown above the pill.
 struct Card: Equatable {
-  enum Kind { case info, failure, hint, update }
+  enum Kind { case info, failure, hint, update, call }
   var id = UUID().uuidString
   var kind: Kind = .info
   var heading: String
@@ -345,8 +345,13 @@ final class Dictation {
     audioQueue.async { [weak self] in
       guard let self else { return }
       do {
-        try self.recorder.start(deviceUID: microphone)
-        DispatchQueue.main.async { self.microphoneStarted(new) }
+        let choice = CallMicrophone.forDictation(microphone)
+        self.recorder.avoidWireless = choice.inCall
+        try self.recorder.start(deviceUID: choice.uid)
+        DispatchQueue.main.async {
+          new.microphoneUID = choice.uid
+          self.microphoneStarted(new)
+        }
       } catch {
         DispatchQueue.main.async {
           guard self.session === new else { return }
@@ -381,7 +386,7 @@ final class Dictation {
       }
     }
     // Wireless headphones switch to phone quality when the microphone is in use.
-    let selected = o.settings.microphone
+    let selected = o.microphoneUID
     DispatchQueue.global(qos: .utility).async { [weak self] in
       let unit = selected.isEmpty ? AudioDevices.defaultInput() : AudioDevices.inputs().first { $0.uid == selected }
       guard let unit, unit.isBluetooth else { return }
@@ -1098,7 +1103,9 @@ final class Dictation {
     let uid = Store.settings.value.microphone
     audioQueue.async { [weak self] in
       guard let self else { return }
-      do { try self.testRecorder.start(deviceUID: uid) } catch { log("Microphone test: \(error.localizedDescription)") }
+      let choice = CallMicrophone.forDictation(uid)
+      self.testRecorder.avoidWireless = choice.inCall
+      do { try self.testRecorder.start(deviceUID: choice.uid) } catch { log("Microphone test: \(error.localizedDescription)") }
     }
     let started = Date()
     testTicker = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
@@ -1144,6 +1151,8 @@ final class Session: @unchecked Sendable {
   var handsFree = false
   var handsFreeSince: Date?
   var microphoneReady: Date?
+  /// The microphone it was started with.
+  var microphoneUID = ""
   var startSoundPlayed = false
   var notified = false
   var cutIndex = 0

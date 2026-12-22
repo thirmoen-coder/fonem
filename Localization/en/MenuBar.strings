@@ -32,3 +32,6 @@
 /* Kortet når et møtenotat startes fra menyen */
 "Møtenotatet er i gang" = "Meeting notes started";
 "Stopp det fra menylinja eller under Møter i Fonem." = "Stop them from the menu bar or under Meetings in Fonem.";
+
+/* En samtale er i gang */
+"Ta møtenotat fra {1}" = "Take meeting notes from {1}";

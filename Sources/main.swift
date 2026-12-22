@@ -263,6 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Overlay.shared.showCard(Card(kind: .failure, heading: t("Fonem har ikke tilgang til mikrofonen"), text: t("Slå den på i Systeminnstillinger."), button: t("Åpne"), handling: "apne-mikrofon", seconds: 30))
       case "kort-oppdatering":
         if let r = AppRelease(tag: "9.9") { var k = Updates.card(r); k.seconds = 30; Overlay.shared.showCard(k) }
+      case "kort-samtale":
+        Overlay.shared.showCard(Card(kind: .call, heading: t("Samtale i \("Google Meet")"), text: t("Vil du ta møtenotat? Alt blir på Macen."), button: t("Start"), handling: "start-mote", seconds: 30))
       case "kort-hint":
         Overlay.shared.showCard(Card(kind: .hint, heading: t("Hold inne fn mens du snakker"), text: t("Dobbelttrykk for å diktere uten å holde."), seconds: 30))
       default: break

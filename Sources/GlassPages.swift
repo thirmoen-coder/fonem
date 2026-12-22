@@ -74,7 +74,7 @@ struct GlassPages: View {
     GlassRule()
     if let live = m.meetings.first(where: { $0.id == m.activeMeeting }) {
       GlassSectionHeading(m.meetingEnding ? t("Gjør ferdig teksten …") : t("Tar møtenotat") + (live.app.isEmpty ? "" : " · \(live.app)"))
-      Text(Meetings.timestamp(Double(m.meetingSeconds)) + (m.meetingHearsOthers ? t(" · hører deg og de andre") : t(" · hører mikrofonen din")))
+      Text(Meetings.timestamp(Double(m.meetingSeconds)) + Meetings.listening(others: m.meetingHearsOthers, microphone: m.meetingMicrophone))
         .foregroundStyle(GlassInk.grey).monospacedDigit()
       ForEach(live.lines.suffix(6)) { line in transcript(line) }
       GlassRule().padding(.top, 14)

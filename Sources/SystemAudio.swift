@@ -17,6 +17,9 @@ enum AudioProcesses {
     var bundleID: String
     var usesMicrophone: Bool
     var isPlayingAudio: Bool
+    /// The devices in use right now (UID).
+    var microphones: [String] = []
+    var speakers: [String] = []
   }
 
   /// All processes the audio system knows about.
@@ -34,9 +37,20 @@ enum AudioProcesses {
       guard let pid: pid_t = value(id, kAudioProcessPropertyPID) else { continue }
       let input: UInt32 = value(id, kAudioProcessPropertyIsRunningInput) ?? 0
       let output: UInt32 = value(id, kAudioProcessPropertyIsRunningOutput) ?? 0
-      out.append(AudioProcess(pid: pid, bundleID: text(id, kAudioProcessPropertyBundleID) ?? "", usesMicrophone: input != 0, isPlayingAudio: output != 0))
+      out.append(AudioProcess(
+        pid: pid, bundleID: text(id, kAudioProcessPropertyBundleID) ?? "", usesMicrophone: input != 0, isPlayingAudio: output != 0,
+        microphones: input != 0 ? devices(id, kAudioObjectPropertyScopeInput) : [], speakers: output != 0 ? devices(id, kAudioObjectPropertyScopeOutput) : []))
     }
     return out
+  }
+
+  private static func devices(_ process: AudioObjectID, _ scope: AudioObjectPropertyScope) -> [String] {
+    var adr = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyDevices, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(process, &adr, 0, nil, &size) == noErr, size > 0 else { return [] }
+    var all = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(process, &adr, 0, nil, &size, &all) == noErr else { return [] }
+    return all.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).compactMap { text($0, kAudioDevicePropertyDeviceUID) }
   }
 
   /// The audio system's object for a process (to keep it out of a recording).

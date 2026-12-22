@@ -18,6 +18,8 @@
 "Samtale i {1}" = "Call in {1}";
 "Vil du ta møtenotat? Alt blir på Macen." = "Take meeting notes? Everything stays on your Mac.";
 "Start" = "Start";
+"Er møtet ferdig?" = "Is the meeting over?";
+"Fonem tar fortsatt møtenotat." = "Fonem is still taking meeting notes.";
 "Møtenotatet er i gang" = "Meeting notes started";
 "Stopp det fra menylinja eller under Møter i Fonem." = "Stop them from the menu bar or under Meetings in Fonem.";
 

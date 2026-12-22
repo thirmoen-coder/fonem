@@ -117,6 +117,7 @@ final class AppModel: ObservableObject {
   @Published var meetingSeconds = 0
   @Published var meetingEnding = false
   @Published var meetingHearsOthers = false
+  @Published var meetingMicrophone = ""
   @Published var openMeeting: String?
   @Published var meetingToDelete: MeetingNote?
   @Published var summarizingID: String?
@@ -216,6 +217,7 @@ final class AppModel: ObservableObject {
     new(\.meetingSeconds, Int(MeetingRecorder.shared.seconds))
     new(\.meetingEnding, MeetingRecorder.shared.finishing)
     new(\.meetingHearsOthers, MeetingRecorder.shared.hearsOthers)
+    new(\.meetingMicrophone, MeetingRecorder.shared.microphoneName)
     let isDemo = AppModel.demoName != nil
     new(\.microphone, isDemo ? "gitt" : Permissions.microphone)
     new(\.accessibility, isDemo || Permissions.hasAccessibility)
@@ -396,7 +398,9 @@ final class AppModel: ObservableObject {
   }
 
   func stopMeeting() {
-    MeetingRecorder.shared.halt()
+    // Start and Stop are the same button in the toolbar: a double-click must not stop what it just started.
+    guard MeetingRecorder.shared.seconds > 1 else { return }
+    Meetings.stop()
     refreshStatus()
   }
 

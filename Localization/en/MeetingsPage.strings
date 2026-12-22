@@ -11,6 +11,8 @@
 "Tar møtenotat" = "Taking meeting notes";
 " · hører deg og de andre" = " · hearing you and the others";
 " · hører mikrofonen din" = " · hearing your microphone";
+" · hører de andre" = " · hearing the others";
+" · venter på lyd" = " · waiting for sound";
 "Stopp" = "Stop";
 
 /* Tom side og lista over notater */

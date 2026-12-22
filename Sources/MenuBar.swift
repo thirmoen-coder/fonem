@@ -72,7 +72,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
       if MeetingRecorder.shared.isRecording {
         _ = menuItem(t("Stopp møtenotat (\(Meetings.timestamp(MeetingRecorder.shared.seconds)))"), #selector(stopMeeting), isOn: !MeetingRecorder.shared.finishing)
       } else {
-        _ = menuItem(t("Start møtenotat"), #selector(startMeeting))
+        let call = CallWatcher.shared.active
+        _ = menuItem(call.map { t("Ta møtenotat fra \($0.app)") } ?? t("Start møtenotat"), #selector(startMeeting))
       }
     }
 
@@ -164,7 +165,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
       Dictation.shared.showCard(Card(heading: t("Møtenotatet er i gang"), text: t("Stopp det fra menylinja eller under Møter i Fonem."), seconds: 4))
     }
   }
-  @objc private func stopMeeting() { MeetingRecorder.shared.halt() }
+  @objc private func stopMeeting() { Meetings.stop() }
   @objc private func openHistory() { MainWindow.shared.present(page: "hjem") }
   @objc private func giveFeedback() { MainWindow.shared.giveFeedback() }
   @objc private func showUpdate() { MainWindow.shared.showUpdate() }

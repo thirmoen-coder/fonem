@@ -236,6 +236,7 @@ struct CardView: View {
     case .failure: return ("exclamationmark.triangle.fill", Color(red: 1, green: 0.62, blue: 0.26))
     case .hint: return ("lightbulb.fill", Color(red: 1, green: 0.84, blue: 0.4))
     case .update: return ("arrow.down.circle.fill", Palette.accent)
+    case .call: return ("person.2.wave.2.fill", Palette.accent)
     }
   }
 
@@ -431,7 +432,11 @@ final class Overlay: NSObject {
       self?.showCard(nil)
       Dictation.shared.perform(handling)
     }
-    model.onCloseCard = { [weak self] in self?.showCard(nil) }
+    model.onCloseCard = { [weak self] in
+      // «No thanks» to a meeting note: the question must not come back.
+      if self?.model.card?.handling == "start-mote" { Meetings.decline() }
+      self?.showCard(nil)
+    }
 
     let migrate: (NSEvent) -> Void = { [weak self] _ in self?.pointerMoved() }
     if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: migrate) { observers.append(g) }

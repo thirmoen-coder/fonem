@@ -374,13 +374,24 @@ enum Tests {
       }
       // Window titles are matched, never printed.
       if let s = CallWatcher.find(all, titles: CallWatcher.windowTitles(browser:)) { print("call: \(s.app)\(s.browser ? " (browser)" : "")") } else { print("call: none") }
-      print("browser busy with audio: \(CallWatcher.browserBusy(all))")
+      let s = CallMicrophone.situation(chosen: Store.settings.value.microphone)
+      func name(_ uid: String) -> String { AudioDevices.inputs().first { $0.uid == uid }?.name ?? uid }
+      print("microphone in the call: \(s.call.map(name)) · a meeting note would use: \(CallMicrophone.choose(s).map(name) ?? "none")")
+      let t0 = Date()
+      for _ in 0..<20 { _ = CallMicrophone.choose(CallMicrophone.situation(chosen: "")) }
+      print("choosing takes \(Int(Date().timeIntervalSince(t0) / 20 * 1000)) ms")
       return true
     }
     if arg.contains("--test-samtalevakt") {
-      exit(testCallWatcher() ? 0 : 1)
+      let watcher = testCallWatcher(), microphone = testCallMicrophone()
+      exit(watcher && microphone ? 0 : 1)
     }
     if arg.contains("--test-samtale") {
+      // Starts and deletes a note: never with your own data.
+      guard ProcessInfo.processInfo.environment["FONEM_DATA"] != nil else {
+        print("✗ --test-samtale requires FONEM_DATA")
+        exit(2)
+      }
       testCall()
       dispatchMain()
     }
@@ -1690,22 +1701,133 @@ enum Tests {
     check(CallWatcher.service(inTitle: "Meet - Weekly sync") == "Google Meet", "also with a hyphen and the meeting's name")
     check(CallWatcher.service(inTitle: "Google Meet") == nil, "the Meet start page is not a call")
     check(CallWatcher.service(inTitle: "Meeting notes - Google Docs") == nil && CallWatcher.service(inTitle: "Meetup") == nil, "other titles with «Meet» are not a call")
-    check(CallWatcher.find([chromeSound], titles: meet) == CallWatcher.Call(app: "Google Meet", browser: true), "a muted Meet call in Chrome is found by the title while Chrome plays audio")
+    let edgeMic = P(pid: 15, bundleID: "com.microsoft.edgemac.helper", usesMicrophone: true, isPlayingAudio: true)
+    let edgeMeet = { (name: String) in name == "Edge" ? ["Meet – abc-defg-hij – Microsoft Edge"] : [] }
+    check(CallWatcher.find([edgeMic], titles: edgeMeet) == CallWatcher.Call(app: "Google Meet", browser: true, source: "Edge"), "Google Meet in Edge")
+    check(CallWatcher.find([edgeMic], titles: none) == CallWatcher.Call(app: "Edge", browser: true), "Edge without a readable title (full screen on another desktop)")
+    check(CallWatcher.find([chromeSound, edgeMic], titles: { $0 == "Chrome" ? ["Meet – old-tab"] : [] })?.source == "Edge", "the browser using the microphone goes before one that only plays sound")
+    check(CallWatcher.service(inTitle: "(2) Meet – abc-defg-hij") == "Google Meet", "a number in front of the title")
+    check(CallWatcher.service(inTitle: "Chat | Microsoft Teams") == nil && CallWatcher.service(inTitle: "Chat | Microsoft Teams", usesMicrophone: true) == "Teams", "Teams on the web counts only with the microphone in use")
+    check(CallWatcher.find([chromeSound], titles: meet) == CallWatcher.Call(app: "Google Meet", browser: true, source: "Chrome"), "a muted Meet call in Chrome is found by the title while Chrome plays audio")
     check(CallWatcher.find([chromeSound], titles: none) == nil, "Chrome playing audio without a meeting title is not a call")
     check(CallWatcher.find([], titles: meet) == nil, "a Meet tab without any audio running is not a call")
     check(CallWatcher.find([chromeMic], titles: meet)?.app == "Google Meet", "with the microphone on, the call is named after the service")
     check(CallWatcher.find([chromeMic], titles: none) == CallWatcher.Call(app: "Chrome", browser: true), "the microphone alone still counts, as before")
     check(CallWatcher.find([safariSound], titles: { $0 == "Safari" ? ["Meet – abc-defg-hij"] : [] })?.app == "Google Meet", "Safari's audio process is matched to Safari's windows")
     check(CallWatcher.find([chromeSound, zoom], titles: meet)?.app == "Zoom", "a call app using the microphone still takes precedence")
-    check(CallWatcher.browserBusy([chromeSound]) && !CallWatcher.browserBusy([zoom]) && !CallWatcher.browserBusy([]), "a browser with audio running counts as busy, a call app does not")
+    check(CallWatcher.browserBusy([chromeSound], source: "Chrome") && !CallWatcher.browserBusy([zoom], source: "Zoom") && !CallWatcher.browserBusy([], source: "Chrome"), "a browser with audio running counts as busy, a call app does not")
+    check(!CallWatcher.browserBusy([safariSound], source: "Edge"), "music in Safari does not keep a meeting in Edge alive")
     let w = CallWatcher()
-    let m = CallWatcher.Call(app: "Google Meet", browser: true)
-    check((0..<3).allSatisfy { _ in w.round(m) == .noChange } && w.round(m) == .started(m), "a browser call is announced after four rounds")
-    check((0..<600).allSatisfy { _ in w.round(nil, browserBusy: true) == .noChange }, "a muted browser call does not end while the browser has audio running")
+    let m = CallWatcher.Call(app: "Google Meet", browser: true, source: "Edge"), edge = CallWatcher.Call(app: "Edge", browser: true)
+    let zoomCall = CallWatcher.Call(app: "Zoom", browser: false)
+    check(w.round(m) == .noChange && w.round(m) == .started(m), "a known meeting service is announced after two rounds")
+    let muted = (0..<600).map { _ in w.round(nil, browserBusy: true, noteRunning: true) }
+    check(!muted.contains(.ended), "a note from a muted browser call does not end while the browser has audio running")
+    check(muted.filter { $0 == .quiet }.count == 4 && muted.firstIndex(of: .quiet) == 149 && w.isQuiet, "but Fonem asks whether the meeting is over, every five minutes")
+    check(w.round(m) == .noChange && !w.isQuiet, "back in the meeting: no longer quiet, so the question goes away")
+    let whatsapp = CallWatcher.Call(app: "WhatsApp", browser: false)
+    check((0..<30).allSatisfy { _ in w.round(whatsapp, browserBusy: true, noteRunning: true) == .noChange } && w.active == m, "a voice message while you only listen does not end the note")
     check((0..<3).allSatisfy { _ in w.round(nil) == .noChange } && w.round(nil) == .ended, "it ends 8 seconds after the browser goes quiet")
     let w2 = CallWatcher()
     _ = (0..<4).map { _ in w2.round(m) }
     check((0..<3).allSatisfy { _ in w2.round(nil) == .noChange } && w2.round(nil) == .ended, "without any browser audio it ends after 8 seconds, as before")
+    let w3 = CallWatcher()
+    check(w3.round(edge) == .noChange && w3.round(m) == .started(m), "the name may appear along the way without starting over")
+    let w4 = CallWatcher()
+    check((0..<3).allSatisfy { _ in w4.round(edge) == .noChange } && w4.round(edge) == .started(edge), "an unknown page must hold the microphone for four rounds")
+    check(w4.round(m) == .started(m) && w4.active == m && w4.round(edge) == .noChange && w4.active == m, "a call that has been announced gets its name later, and keeps it")
+    let w6 = CallWatcher()
+    _ = (0..<4).map { _ in w6.round(edge) }
+    check(w6.round(m, noteRunning: true) == .noChange && w6.active == m, "the name does not disturb a note that is running")
+    let discord = CallWatcher.Call(app: "Discord", browser: false)
+    let w7 = CallWatcher()
+    _ = (0..<2).map { _ in w7.round(discord) }
+    check(w7.round(m, holdsMicrophone: true) == .noChange && w7.round(m, holdsMicrophone: true) == .started(m), "a Meet goes before a voice channel that was open already")
+    let w8 = CallWatcher()
+    _ = (0..<2).map { _ in w8.round(discord) }
+    check((0..<10).allSatisfy { _ in w8.round(m, holdsMicrophone: true, noteRunning: true) == .noChange }, "but not while a note is being taken")
+    let w9 = CallWatcher()
+    _ = (0..<4).map { _ in w9.round(edge) }
+    check(w9.round(zoomCall, browserBusy: true, holdsMicrophone: true) == .noChange && w9.round(zoomCall, browserBusy: true, holdsMicrophone: true) == .started(zoomCall), "Zoom goes before an unknown page that holds the microphone")
+    let discordMic = P(pid: 16, bundleID: "com.hnc.Discord.helper", usesMicrophone: true, isPlayingAudio: true)
+    check(CallWatcher.find([discordMic, edgeMic], announced: "Discord", titles: edgeMeet)?.app == "Google Meet", "an open voice channel does not hide a Meet")
+    check(CallWatcher.find([discordMic, edgeMic], announced: "Discord", titles: none)?.app == "Discord", "without a title the voice channel stays")
+    check(CallWatcher.find([discordMic, edgeMic], announced: "Edge", titles: edgeMeet)?.source == "Edge", "and the Meet stays the call")
+    check(CallWatcher.busy([chromeSound, discordMic, zoom], ownPID: 10) == ["Chrome", "Discord"], "the programs using audio")
+    let now = Date()
+    var answers = Meetings.Answers()
+    answers.add(m, now: now)
+    check(answers.has(m, now: now + 600) && !answers.has(zoomCall, now: now + 600) && !answers.has(m, now: now + 46 * 60), "«no» counts for that call, for 45 minutes")
+    for _ in 0..<4 { answers.observe([]) }
+    answers.observe(["Edge"])
+    for _ in 0..<4 { answers.observe(["Chrome"]) }
+    check(answers.has(m, now: now + 60), "a short silence does not bring the question back")
+    answers.observe([])
+    check(!answers.has(m, now: now + 60), "the next meeting in the same browser is asked about")
+    answers.add(edge, now: now)
+    check(answers.has(edge, now: now + 600) && answers.has(m, now: now + 60) && !answers.has(m, now: now + 180), "«no» to an unknown page is not «no» to a later meeting")
+    answers.clear("Edge")
+    check(!answers.has(edge, now: now + 1), "over when the call is over")
+    let w5 = CallWatcher()
+    _ = (0..<2).map { _ in w5.round(m) }
+    var rounds = 0
+    while rounds < 200, w5.round(nil, browserBusy: true) != .forgotten { rounds += 1 }
+    check(rounds == CallWatcher.forgetRounds - 1, "a video after the meeting does not block the next one: forgotten after two minutes")
+    check(w5.round(m) == .noChange && w5.round(m) == .started(m), "the next meeting in the same browser is noticed")
+    check(w5.round(zoomCall, holdsMicrophone: true) == .noChange && w5.round(zoomCall, holdsMicrophone: true) == .noChange, "a meeting still using the microphone is not replaced by another app")
+    check(w5.round(zoomCall) == .noChange && w5.round(zoomCall) == .started(zoomCall), "a new call in another app takes over when the first has let go")
+    print(failure.isEmpty ? "✓ passed" : "✗ \(failure.count) failed")
+    return failure.isEmpty
+  }
+
+  /// Which microphone a meeting note uses, without any devices.
+  static func testCallMicrophone() -> Bool {
+    var failure: [String] = []
+    func check(_ ok: Bool, _ subtitle: String) {
+      print("\(ok ? "✓" : "✗") \(subtitle)")
+      if !ok { failure.append(subtitle) }
+    }
+    typealias C = MicChoice.Candidate
+    let mac = "BuiltInMicrophoneDevice", pods = "F8-73:input", podsOut = "F8-73:output", usb = "usb", phone = "phone", virtual = "virtual"
+    let all = [C(uid: mac, builtIn: true), C(uid: pods, isSlow: true)]
+    typealias S = CallMicrophone.Situation
+    // 22 December 2026: AirPods Max connected and default input, the Mac's microphone chosen in Google Meet.
+    var s = S(system: pods, call: [mac], busy: [mac], outputs: [podsOut], all: all)
+    check(CallMicrophone.choose(s) == mac, "the Mac's microphone in the meeting: AirPods stay in music mode, even as default input")
+    s.call = []; s.busy = []
+    check(CallMicrophone.choose(s) == mac, "started by hand outside a call: AirPods are not touched")
+    s.chosen = pods
+    check(CallMicrophone.choose(s) == mac, "not even when AirPods are chosen in Settings")
+    s.outputs = ["BuiltInSpeakerDevice"]
+    check(CallMicrophone.choose(s) == pods, "but when nobody listens to them, the choice in Settings holds")
+    s = S(system: pods, call: [pods], busy: [pods], outputs: [podsOut], all: all)
+    check(CallMicrophone.choose(s) == pods, "AirPods are the microphone in the meeting: in call mode already, so Fonem uses them too")
+    s.current = pods; s.call = [mac]; s.busy = [mac]
+    check(CallMicrophone.choose(s) == mac, "switched to the Mac's microphone in the meeting: Fonem lets go of the AirPods")
+    s.call = []; s.busy = []
+    check(CallMicrophone.choose(s) == mac, "muted, and the meeting lets go of the AirPods: Fonem does too")
+    s = S(system: mac, call: [], outputs: [podsOut], current: usb, all: all + [C(uid: usb)])
+    check(CallMicrophone.choose(s) == usb, "muted with a USB microphone: Fonem stays with it")
+    s.all = all
+    check(CallMicrophone.choose(s) == mac, "the USB microphone is unplugged: the Mac's own takes over")
+    s = S(chosen: usb, system: mac, call: [mac], busy: [mac], all: all + [C(uid: usb)])
+    check(CallMicrophone.choose(s) == usb, "a wired microphone chosen in Settings is respected")
+    s = S(system: mac, call: [virtual], busy: [virtual], outputs: [podsOut], all: all + [C(uid: virtual, isVirtual: true), C(uid: phone, isSlow: true, isPhone: true)])
+    check(CallMicrophone.choose(s) == mac, "a virtual microphone in the meeting is not followed, and an iPhone is not woken")
+    s = S(system: pods, call: [], outputs: [podsOut], all: all, lidClosed: true)
+    check(CallMicrophone.choose(s) == pods, "lid closed and only AirPods: better that than losing your voice")
+    s.all.append(C(uid: usb))
+    check(CallMicrophone.choose(s) == usb, "lid closed with another microphone: that one")
+    s.inCall = true
+    check(CallMicrophone.choose(s) == usb, "the same in a call")
+    s.all = all
+    check(CallMicrophone.choose(s) == nil, "in a call with the microphone off, and only AirPods have one: only the others are written down")
+    s.call = [pods]; s.busy = [pods]
+    check(CallMicrophone.choose(s) == pods, "until you turn the microphone on in the meeting")
+    s = S(system: pods, outputs: ["BuiltInSpeakerDevice"], all: all)
+    check(CallMicrophone.choose(s) == mac, "the Mac's own goes before wireless as the Mac's choice")
+    check(CallMicrophone.choose(S()) == nil, "no microphone at all")
+    check(MicChoice.cover(for: mac, system: pods, all: all, lidClosed: false, quick: true) == nil, "headphones never step in for a microphone that stops")
     print(failure.isEmpty ? "✓ passed" : "✗ \(failure.count) failed")
     return failure.isEmpty
   }
@@ -1755,6 +1877,9 @@ enum Tests {
     }
     print("✓ the meeting note starts")
     check(audioRecording.isRecording && Store.meetings.value.count == countBefore + 1, "the note is in the store while it is in progress")
+    // A voice message right after you started a note yourself must not stop it.
+    audioRecording.adopt(z)
+    check(audioRecording.fromCall && !audioRecording.endsWithCall() && !audioRecording.fromCall && audioRecording.isRecording, "a short call right after you started the note does not stop it")
     let id = audioRecording.activeID ?? ""
     DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) {
       let player = Process()
@@ -1797,8 +1922,8 @@ enum Tests {
     }
   }
 
-  /// The whole meeting-detection chain, against the real audio system: another process with Zoom's bundle ID
-  /// opens the microphone (started by whoever runs the test). Fonem should then offer a meeting note, start
+  /// The whole meeting-detection chain, against the real audio system: another program opens the microphone
+  /// (see Tests/Mote/edge.zsh). Fonem should then offer a meeting note, ask again if the card was taken away, start
   /// it when the card's button is pressed, and stop it on its own when the call is over.
   /// Nothing that is recorded is shown, and the note is deleted.
   static func testCall() {
@@ -1818,16 +1943,29 @@ enum Tests {
     let audioRecording = MeetingRecorder.shared
     let countBefore = Store.meetings.value.count
     var asked = false
+    var cards = 0
     Dictation.shared.onCard = { k in
       guard let k else { return }
       print("\(timestamp())  card: \(k.heading)\(k.button.map { " [\($0)]" } ?? "")")
-      guard !asked, k.heading == "Samtale i Zoom", k.handling == "start-mote" else { return }
+      guard !asked, k.handling == "start-mote", let call = CallWatcher.shared.active, k.heading.contains(call.app) else { return }
+      // The first one disappears, as when a dictation starts. The question must come back.
+      cards += 1
+      guard cards > 1 else { return }
       asked = true
       // Press the card's button, as the user would.
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
         Dictation.shared.perform(k.handling ?? "")
         check(audioRecording.isRecording, "the button in the card starts the meeting note")
-        check(audioRecording.fromCall && Store.meetings.value.first?.app == "Zoom", "the note is tagged with the app the call is in")
+        check(audioRecording.fromCall && Store.meetings.value.first?.app == call.app, "the note is tagged with the app the call is in")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+          print("\(timestamp())  listens to: \(audioRecording.microphoneName)")
+          check(audioRecording.microphoneName == CallMicrophone.choose(CallMicrophone.situation(chosen: "")).flatMap { u in AudioDevices.inputs().first { $0.uid == u }?.name }, "the note uses the microphone of the call")
+          audioRecording.testSwitchMicrophone()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+          let behind = audioRecording.seconds - audioRecording.received.me
+          check(audioRecording.isRecording && behind < 1.6, "the audio goes on after a switch of microphone (\(String(format: "%.1f", behind)) s behind)")
+        }
         // The call ends when the other process releases the microphone.
         let deadline = Date().addingTimeInterval(40)
         func wait() {
@@ -1840,8 +1978,8 @@ enum Tests {
           DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
             check(CallWatcher.shared.active == nil, "the call is considered ended")
             let added = Store.meetings.value.count - countBefore
-            Store.meetings.modify { $0.removeAll { $0.app == "Zoom" } }
-            check(added <= 1 && !Store.meetings.value.contains { $0.app == "Zoom" }, "the test note is deleted (its content was never shown)")
+            Store.meetings.modify { $0.removeAll { $0.app == call.app } }
+            check(added <= 1 && !Store.meetings.value.contains { $0.app == call.app }, "the test note is deleted (its content was never shown)")
             done()
           }
         }
@@ -1851,7 +1989,7 @@ enum Tests {
     Meetings.connect()
     DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
       if !asked {
-        check(false, "Fonem asked about a meeting note when Zoom took the microphone")
+        check(false, "Fonem asked about a meeting note when another program took the microphone")
         done()
       }
     }

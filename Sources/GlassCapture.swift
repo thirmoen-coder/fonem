@@ -145,7 +145,9 @@ extension GlassState {
           throw EngineError.modelMissing(settings.model)
         }
         try Task.checkCancellation()
-        try device.start(deviceUID: settings.microphone)
+        let choice = CallMicrophone.forDictation(settings.microphone)
+        device.avoidWireless = choice.inCall
+        try device.start(deviceUID: choice.uid)
         try Task.checkCancellation()
         let started = await MainActor.run {
           guard self.stage == .starting else { return false }

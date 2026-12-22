@@ -511,7 +511,7 @@ enum MicChoice {
 
   // MARK: With the devices on this Mac
 
-  private static func candidates() -> [Candidate] {
+  static func candidates() -> [Candidate] {
     AudioDevices.inputs().map { d in
       let id = AudioDevices.id(forUID: d.uid)
       return Candidate(

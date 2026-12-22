@@ -36,7 +36,7 @@ struct MeetingsPage: View {
               Text(m.meetingEnding ? t("Gjør ferdig teksten …") : t("Tar møtenotat") + (n.app.isEmpty ? "" : " · \(n.app)"))
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.white)
-              Text(Meetings.timestamp(Double(m.meetingSeconds)) + (m.meetingHearsOthers ? t(" · hører deg og de andre") : t(" · hører mikrofonen din")))
+              Text(Meetings.timestamp(Double(m.meetingSeconds)) + Meetings.listening(others: m.meetingHearsOthers, microphone: m.meetingMicrophone))
                 .font(.system(size: 12))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.62))
