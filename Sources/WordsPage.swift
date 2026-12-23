@@ -57,12 +57,12 @@ struct FormField<Field: View>: View {
     VStack(alignment: .leading, spacing: 6) {
       Text(name)
         .font(.system(size: 12.5, weight: .medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Look.secondary)
       field
       if !help.isEmpty {
         Text(help)
-          .font(.system(size: 11.5))
-          .foregroundStyle(.secondary)
+          .font(.system(size: Look.isPaper ? 12.5 : 11.5))
+          .foregroundStyle(Look.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
     }
@@ -151,24 +151,22 @@ struct WordFormView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       Text(s.id.isEmpty ? t("Nytt ord") : t("Endre ord"))
-        .font(.system(size: 19, weight: .semibold))
+        .sheetTitle()
       FormField(name: t("Ord")) {
         TextField(t("For eksempel Klaviyo"), text: $s.word)
-          .textFieldStyle(.roundedBorder)
-          .controlSize(.large)
+          .textFieldLook()
           .focused($focus)
           .onSubmit { m.saveWord() }
       }
       FormField(name: t("Feilhøringer"), help: t("Valgfritt. Skriv det Fonem pleier å høre i stedet, skilt med komma. Da rettes det hver gang.")) {
         TextField(t("For eksempel klavio, klavijo"), text: $s.replaces)
-          .textFieldStyle(.roundedBorder)
-          .controlSize(.large)
+          .textFieldLook()
           .onSubmit { m.saveWord() }
       }
       if !s.failure.isEmpty {
         Text(s.failure)
           .font(.system(size: 12.5))
-          .foregroundStyle(Palette.warning)
+          .foregroundStyle(Look.warning)
       }
       HStack(spacing: 10) {
         Spacer()
@@ -185,6 +183,7 @@ struct WordFormView: View {
     }
     .padding(24)
     .frame(width: 430)
+    .sheetLook()
     .onAppear { focus = true }
     .onChange(of: s.word) { if s.word.count > 60 { s.word = String(s.word.prefix(60)) } }
   }
@@ -256,37 +255,21 @@ struct SnippetFormView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       Text(s.id.isEmpty ? t("Ny snarvei") : t("Endre snarvei"))
-        .font(.system(size: 19, weight: .semibold))
+        .sheetTitle()
       FormField(name: t("Når du sier")) {
         TextField(t("For eksempel min adresse"), text: $s.trigger)
-          .textFieldStyle(.roundedBorder)
-          .controlSize(.large)
+          .textFieldLook()
           .focused($focus)
       }
       FormField(name: t("skriver Fonem")) {
         TextEditor(text: $s.text)
-          .font(.system(size: 13))
-          .scrollContentBackground(.hidden)
-          .padding(.horizontal, 5)
-          .padding(.vertical, 7)
-          .frame(height: 118)
-          .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(0.07)))
-          .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.6))
-          .overlay(alignment: .topLeading) {
-            if s.text.isEmpty {
-              Text(t("For eksempel Storgata 1, 0155 Oslo"))
-                .font(.system(size: 13))
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .allowsHitTesting(false)
-            }
-          }
+          .textAreaLook(height: 118, example: s.text.isEmpty ? t("For eksempel Storgata 1, 0155 Oslo") : nil)
+          .accessibilityLabel(t("skriver Fonem"))
       }
       if !s.failure.isEmpty {
         Text(s.failure)
           .font(.system(size: 12.5))
-          .foregroundStyle(Palette.warning)
+          .foregroundStyle(Look.warning)
       }
       HStack(spacing: 10) {
         Spacer()
@@ -303,6 +286,7 @@ struct SnippetFormView: View {
     }
     .padding(24)
     .frame(width: 460)
+    .sheetLook()
     .onAppear { focus = true }
     .onChange(of: s.trigger) { if s.trigger.count > 60 { s.trigger = String(s.trigger.prefix(60)) } }
     .onChange(of: s.text) { if s.text.count > 4000 { s.text = String(s.text.prefix(4000)) } }

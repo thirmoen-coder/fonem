@@ -411,25 +411,32 @@ struct UpdateAccessBar: View {
         Text(m.accessAttempted && !m.accessibility
              ? t("Er Tilgjengelighet allerede slått på? Velg Rett opp for å nullstille Fonems tilgang og slå den på igjen.")
              : t("Velg det som mangler for å bruke diktering igjen."))
-          .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .font(.callout).foregroundStyle(Look.secondary).fixedSize(horizontal: false, vertical: true)
       }
       // The split view measures its minimum height with a very narrow proposal.
       // Keep the explanation from wrapping into a column one character wide.
       .frame(minWidth: 300, alignment: .leading)
       Spacer(minLength: 4)
       if m.missingMicrophone {
-        Button(t("Mikrofon")) { m.requestMicrophone() }
+        Button(t("Mikrofon")) { m.requestMicrophone() }.barButton()
       }
       if !m.accessibility {
-        if m.accessAttempted { Button(t("Rett opp")) { m.fixAccessibility() } }
-        Button(t("Tilgjengelighet")) { m.requestAccessibility() }
+        if m.accessAttempted { Button(t("Rett opp")) { m.fixAccessibility() }.barButton() }
+        Button(t("Tilgjengelighet")) { m.requestAccessibility() }.barButton()
       }
       Button(action: close) { Image(systemName: "xmark") }
         .buttonStyle(.plain).accessibilityLabel(t("Lukk")).help(t("Lukk"))
     }
-    .buttonStyle(.bordered)
     .padding(.horizontal, 20).padding(.vertical, 12)
-    .background(.regularMaterial)
+    .background(Look.isPaper ? AnyShapeStyle(Look.stone) : AnyShapeStyle(.regularMaterial))
+    .overlay(alignment: .top) { if Look.isPaper { Separator() } }
+    .foregroundStyle(Look.isPaper ? AnyShapeStyle(Look.text) : AnyShapeStyle(.primary))
+  }
+}
+
+private extension View {
+  @ViewBuilder func barButton() -> some View {
+    if Look.isPaper { capsuleButton() } else { buttonStyle(.bordered) }
   }
 }
 
@@ -445,10 +452,10 @@ struct UpdateView: View {
           .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 3) {
           Text(t("Fonem \(u.available?.version ?? "") er ute"))
-            .font(.system(size: 19, weight: .semibold))
+            .sheetTitle()
           Text(t("Du har \(App.version)."))
             .font(.system(size: 13))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Look.secondary)
         }
       }
       Text(t("Den nye utgaven hentes fra GitHub, og Fonem starter på nytt. Ordboka, snarveiene, historikken og innstillingene dine blir med videre."))
@@ -457,7 +464,7 @@ struct UpdateView: View {
       if !Updates.hasSigningTeam {
         Text(t("Etter oppdateringen kan macOS be om tilgang til mikrofonen eller Tilgjengelighet på nytt. Fonem viser hvilke tillatelser som mangler."))
           .font(.system(size: 13))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(Look.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
 
@@ -465,7 +472,7 @@ struct UpdateView: View {
         VStack(alignment: .leading, spacing: 9) {
           Text(u.failure)
             .font(.system(size: 12.5))
-            .foregroundStyle(Palette.warning)
+            .foregroundStyle(Look.warning)
             .fixedSize(horizontal: false, vertical: true)
           HStack(spacing: 10) {
             Text(Updates.installLine)
@@ -491,7 +498,7 @@ struct UpdateView: View {
           ProgressView().controlSize(.small)
           Text(u.step == .downloading ? t("Laster ned …") : t("Installerer …"))
             .font(.system(size: 13))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Look.secondary)
         }
         Spacer()
         Button(t("Senere")) { u.isPresented = false }
@@ -509,6 +516,7 @@ struct UpdateView: View {
     }
     .padding(24)
     .frame(width: 470)
+    .sheetLook()
     .interactiveDismissDisabled(u.step != .idle)
     .onAppear { u.failure = "" }
   }

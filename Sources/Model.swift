@@ -263,14 +263,14 @@ final class AppModel: ObservableObject {
   /// What the sidebar says at the bottom: is the app ready, is it listening, is something missing?
   var status: (tone: Color, text: String, keyStroke: Bool) {
     switch phase {
-    case .recording, .handsFree: return (Palette.audioRecording, t("Lytter …"), false)
-    case .processing: return (Palette.audioRecording, t("Skriver …"), false)
+    case .recording, .handsFree: return (Look.danger, t("Lytter …"), false)
+    case .processing: return (Look.danger, t("Skriver …"), false)
     case .idle: break
     }
-    if missingMicrophone || !accessibility { return (Palette.warning, t("Mangler tillatelser"), false) }
-    if !modelReady { return (Palette.warning, t("Mangler talemodell"), false) }
-    if !isListening { return (Palette.warning, t("Hurtigtasten lytter ikke"), false) }
-    return (Palette.success, t("Klar. Hold"), true)
+    if missingMicrophone || !accessibility { return (Look.warning, t("Mangler tillatelser"), false) }
+    if !modelReady { return (Look.warning, t("Mangler talemodell"), false) }
+    if !isListening { return (Look.warning, t("Hurtigtasten lytter ikke"), false) }
+    return (Look.success, t("Klar. Hold"), true)
   }
 
   var matches: [HistoryEntry] {
@@ -802,9 +802,9 @@ enum Formatting {
       let f = NumberFormatter()
       f.locale = Localization.locale
       f.maximumFractionDigits = 1
-      return (f.string(from: NSNumber(value: Double(mb) / 1000)) ?? "\(mb / 1000)") + " GB"
+      return (f.string(from: NSNumber(value: Double(mb) / 1000)) ?? "\(mb / 1000)") + "\u{00A0}GB"
     }
-    return numbers(mb) + " MB"
+    return numbers(mb) + "\u{00A0}MB"
   }
 
   static func capitalizeFirst(_ s: String) -> String {

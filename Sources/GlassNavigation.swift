@@ -296,14 +296,7 @@ struct GlassMasthead: View {
           if needsAttention { Circle().fill(GlassInk.accent).frame(width: 8, height: 8).allowsHitTesting(false) }
         }
         .popover(isPresented: $state.showStatus) {
-          ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-              StatusBar(m: m)
-              HomeBanners(m: m)
-            }.padding(16)
-          }.frame(width: 500, height: needsAttention ? 330 : 85)
-            .background { Backdrop(name: m.i.backdrop) }
-            .environment(\.colorScheme, .dark)
+          GlassStatusCard(m: m)
         }
         .accessibilityLabel(t("Verktøy")).accessibilityValue(toolActive ? page.title : t("Lukket"))
       }.padding(.leading, 104).padding(.trailing, 19)
@@ -330,6 +323,26 @@ struct GlassMasthead: View {
         .animation(reduce ? nil : .spring(duration: 0.36, bounce: 0.12), value: page)
         .offset(x: compact ? 24 : 0)
     }.frame(height: 64).disabled(state.working)
+  }
+}
+
+/// “Status and permissions” in the tools menu: is Fonem ready, and what is missing if not?
+@available(macOS 26.0, *)
+struct GlassStatusCard: View {
+  @ObservedObject var m: AppModel
+  private var content: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      StatusBar(m: m).padding(.bottom, 16)
+      HomeBanners(m: m)
+    }.padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 4)
+  }
+  var body: some View {
+    // As tall as it needs to be, and scrolls only when a lot is missing.
+    ViewThatFits(in: .vertical) {
+      content
+      ScrollView { content }
+    }.frame(width: 500).frame(maxHeight: 440)
+      .background { GlassInk.paper.ignoresSafeArea() }.foregroundStyle(GlassInk.text).tint(GlassInk.accent)
   }
 }
 
@@ -387,27 +400,10 @@ struct GlassShell: View {
               }
             }
           } else if page == .settings || page == .insights {
-            // These production pages include the full controls and charts.
-            // Their components use white type on the user's chosen background.
-            VStack(spacing: 0) {
-              if page == .settings {
-                Text(page.title).font(.title2.bold()).padding(.top, 12).foregroundStyle(.white)
-                if m.selectedTab == "personvern" {
-                  Text(t("Uten historikk blir dikteringer på skriveflaten bare i minnet. Kopier utkast før du avslutter. Innsikt teller fortsatt ord og tid."))
-                    .font(.system(size: 13)).foregroundStyle(.white.opacity(0.84))
-                    .multilineTextAlignment(.center).frame(maxWidth: 680).padding(.top, 5)
-                }
-                SettingsPage(m: m)
-              } else {
-                InsightsPage(m: m)
-              }
-            }
-            .background { Backdrop(name: m.i.backdrop) }
-            .environment(\.colorScheme, .dark)
-            .foregroundStyle(.white)
-            .tint(Palette.accent)
-            .clipShape(.rect(cornerRadius: 22))
-            .padding(.horizontal, 12).padding(.bottom, 12)
+            // Shared with macOS 15. `Look` gives them ink on paper here.
+            Group {
+              if page == .settings { SettingsPage(m: m) } else { InsightsPage(m: m) }
+            }.tint(GlassInk.accent).transition(reduce ? .identity : .opacity.combined(with: .offset(y: 5)))
           } else {
             ScrollView {
               VStack(alignment: .leading, spacing: 0) {

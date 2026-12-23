@@ -14,18 +14,23 @@ struct SettingsPage: View {
 
   var body: some View {
     Side {
-      Picker(t("Del av innstillingene"), selection: $m.selectedTab) {
-        ForEach(Self.tabs, id: \.0) { Text($0.1).tag($0.0) }
+      if Look.isPaper {
+        Text(t("Innstillinger"))
+          .font(.system(size: 30, weight: .semibold)).tracking(-0.85)
+          .accessibilityAddTraits(.isHeader)
+          .padding(.top, 13).padding(.bottom, 14)
       }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-      switch m.selectedTab {
-      case "lyd": AudioTab(m: m)
-      case "tekst": TextTab(m: m)
-      case "modell": ModelTab(m: m)
-      case "personvern": PrivacyTab(m: m)
-      case "om": AboutTab(m: m)
-      default: GeneralTab(m: m)
+      ChoiceBar(t("Del av innstillingene"), Self.tabs, selection: $m.selectedTab, large: true)
+        .padding(.bottom, Look.isPaper ? 24 : 0)
+      VStack(alignment: .leading, spacing: 0) {
+        switch m.selectedTab {
+        case "lyd": AudioTab(m: m)
+        case "tekst": TextTab(m: m)
+        case "modell": ModelTab(m: m)
+        case "personvern": PrivacyTab(m: m)
+        case "om": AboutTab(m: m)
+        default: GeneralTab(m: m)
+        }
       }
     }
     .navigationTitle(t("Innstillinger"))
@@ -56,6 +61,7 @@ struct ToggleRow: View {
   var body: some View {
     Toggle(name, isOn: isOn)
       .toggleStyle(.switch)
+      .tint(Look.control)
       .labelsHidden()
       .disabled(isDisabled)
   }
@@ -75,7 +81,7 @@ struct HotkeyPicker: View {
     if m.isCapturingKey {
       Text(t("Trykk tasten, kombinasjonen eller museknappen …"))
         .font(.system(size: 12.5, weight: .medium))
-        .foregroundStyle(Palette.accent)
+        .foregroundStyle(Look.accent)
       Button(t("Avbryt")) { m.cancelCapture() }.capsuleButton()
     } else {
       Picker(t("Hurtigtast"), selection: choice) {
@@ -87,7 +93,7 @@ struct HotkeyPicker: View {
           Text(t("Egen: \(m.i.hotkey == .custom ? m.hotkey : Hotkey.shortcutLabel(choice: .custom, code: m.i.customKeyCode, flags: m.i.customModifiers))")).tag(HotkeyChoice.custom)
         }
       }
-      .labelsHidden()
+      .menuLook()
       .fixedSize()
       Button(t("Velg egen …")) { m.captureKey() }.capsuleButton()
     }
@@ -131,7 +137,7 @@ struct GeneralTab: View {
           Divider()
           ForEach(SpeechLanguage.otherLanguages, id: \.self) { k in Text(SpeechLanguage.name(k)).tag(k) }
         }
-        .labelsHidden()
+        .menuLook()
         .fixedSize()
       }
       if let s = m.selectedModel, !s.installed {
@@ -144,7 +150,7 @@ struct GeneralTab: View {
             Text(t("\(Int((m.downloadProgress * 100).rounded())) %"))
               .font(.system(size: 12.5))
               .monospacedDigit()
-              .foregroundStyle(.white.opacity(0.7))
+              .foregroundStyle(Look.quiet(0.7))
             Button(t("Avbryt")) { m.cancelDownload() }.capsuleButton()
           } else {
             Button { m.download(s.id) } label: { Label(t("Last ned"), systemImage: "arrow.down.circle") }
@@ -182,7 +188,7 @@ struct GeneralTab: View {
             Text(t("\(Int((m.downloadProgress * 100).rounded())) %"))
               .font(.system(size: 12.5))
               .monospacedDigit()
-              .foregroundStyle(.white.opacity(0.7))
+              .foregroundStyle(Look.quiet(0.7))
             Button(t("Avbryt")) { m.cancelDownload() }.capsuleButton()
           } else {
             Button { m.download(s.id) } label: { Label(t("Last ned"), systemImage: "arrow.down.circle") }
@@ -233,7 +239,8 @@ struct GeneralTab: View {
           }
         }
       }
-      .padding(Metrics.input)
+      .padding(.horizontal, Metrics.row)
+      .padding(.vertical, Metrics.input)
     }
 
     Caption(t("Appen"))
@@ -247,7 +254,7 @@ struct GeneralTab: View {
           Text("Norsk").tag("nb")
           Text("English").tag("en")
         }
-        .labelsHidden()
+        .menuLook()
         .fixedSize()
       }
       Separator()
@@ -263,7 +270,7 @@ struct GeneralTab: View {
         Picker(t("Plassering av pillen"), selection: m.field(\.pillPlacement)) {
           ForEach(PillPosition.allCases, id: \.self) { p in Text(p.name).tag(p) }
         }
-        .labelsHidden()
+        .menuLook()
         .fixedSize()
       }
       Separator()
@@ -271,9 +278,13 @@ struct GeneralTab: View {
         ToggleRow(name: t("Notatblokk"), isOn: m.field(\.notepad))
       }
       Separator()
-      Row(heading: t("Bakgrunn"), help: t("Bildet bak glasset i dette vinduet.")) {
-        ForEach(Backdrop.known, id: \.self) { name in
-          BackdropOption(name: name, selected: m.i.backdrop == name) { m.store { $0.backdrop = name } }
+      if #available(macOS 26.0, *) {
+        AppearanceRow(state: .shared)
+      } else {
+        Row(heading: t("Bakgrunn"), help: t("Bildet bak glasset i dette vinduet.")) {
+          ForEach(Backdrop.known, id: \.self) { name in
+            BackdropOption(name: name, selected: m.i.backdrop == name) { m.store { $0.backdrop = name } }
+          }
         }
       }
     }
@@ -287,12 +298,25 @@ struct KeyHint: View {
   var body: some View {
     Text(text)
       .font(.system(size: 13))
-      .foregroundStyle(.white.opacity(0.84))
+      .foregroundStyle(Look.body(0.84))
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
+/// Light, dark or like the Mac. The same choice as in the menu at the top right.
+@available(macOS 26.0, *)
+private struct AppearanceRow: View {
+  @ObservedObject var state: GlassState
+
+  var body: some View {
+    Row(heading: t("Utseende"), help: t("Lyst, mørkt eller som resten av Macen.")) {
+      ChoiceBar(t("Utseende"), GlassState.Appearance.allCases.map { ($0, $0.title) }, selection: $state.theme)
+    }
+  }
+}
+
+/// The picture behind the glass on macOS 15.
 struct BackdropOption: View {
   let name: String
   let selected: Bool
@@ -342,7 +366,7 @@ struct MicrophonePicker: View {
         Text(e.name + (e.builtIn ? t(" · innebygd") : e.isBluetooth ? " · Bluetooth" : "")).tag(e.uid)
       }
     }
-    .labelsHidden()
+    .menuLook()
     .frame(maxWidth: 300)
   }
 }
@@ -366,9 +390,9 @@ struct Mikrofontest: View {
       .capsuleButton()
       GeometryReader { g in
         ZStack(alignment: .leading) {
-          Capsule().fill(.white.opacity(0.1))
+          Capsule().fill(Look.fill(0.08, glass: 0.1))
           Capsule()
-            .fill(Palette.success)
+            .fill(Look.success)
             .frame(width: max(0, g.size.width * level))
             .animation(.linear(duration: 0.06), value: level)
         }
@@ -379,10 +403,10 @@ struct Mikrofontest: View {
       .accessibilityValue(t("\(Int(level * 100)) prosent"))
       Text(meter.isOn ? (meter.level > 0.08 ? t("Hører deg") : t("Si noe …")) : "")
         .font(.system(size: 12))
-        .foregroundStyle(.white.opacity(0.66))
+        .foregroundStyle(Look.quiet(0.66))
         .frame(width: 70, alignment: .trailing)
     }
-    .padding(.horizontal, Metrics.input)
+    .padding(.horizontal, Metrics.row)
     .padding(.vertical, 14)
   }
 }
@@ -415,6 +439,7 @@ struct AudioTab: View {
         Row(heading: t("Lydstyrke")) {
           Slider(value: m.volume, in: 0.05...1)
             .frame(width: 190)
+            .tint(Look.control)
             .accessibilityLabel(t("Lydstyrke"))
           IconButton(symbol: "speaker.wave.2.fill", help: t("Prøv lyden")) { m.playTestSound() }
         }
@@ -452,14 +477,8 @@ struct TextTab: View {
     }
     Surface {
       Row(heading: t("Rydding"), help: cleanupHelp) {
-        Picker(t("Rydding"), selection: m.field(\.cleanup)) {
-          Text(t("Av")).tag(CleanupLevel.off)
-          Text(t("Lett")).tag(CleanupLevel.light)
-          Text(t("Smart")).tag(CleanupLevel.smart)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
+        ChoiceBar(t("Rydding"), [(CleanupLevel.off, t("Av")), (.light, t("Lett")), (.smart, t("Smart"))], selection: m.field(\.cleanup))
+          .fixedSize()
       }
       Separator()
       Row(heading: t("Fjern fyllord"), help: t("«Eh», «øh», «hm» og annen nøling tas bort.")) {
@@ -525,15 +544,16 @@ struct ModelRow: View {
       VStack(alignment: .leading, spacing: 5) {
         HStack(spacing: 7) {
           Text(s.info.name)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-          if s.selected, s.installed { Badge(t("I bruk"), tone: Palette.accent) }
+            .font(.system(size: Look.isPaper ? 15 : 14, weight: .semibold))
+            .foregroundStyle(Look.text)
+          if s.selected, s.installed { Badge(t("I bruk"), tone: Look.accent) }
           if s.info.id == SpeechLanguage.recommendedModel(m.i.language) { Badge(t("Anbefalt")) }
           Badge(SpeechLanguage.specialistLanguage(s.id).map { SpeechLanguage.name($0) } ?? (s.info.norwegian ? t("Norsk") : t("Flere språk")))
         }
         Text("\(s.info.details) \(Formatting.size(s.info.megabyte)).")
-          .font(.system(size: 12))
-          .foregroundStyle(.white.opacity(0.64))
+          .font(.system(size: Look.isPaper ? 13 : 12))
+          .lineSpacing(Look.isPaper ? 2 : 0)
+          .foregroundStyle(Look.quiet(0.64))
           .fixedSize(horizontal: false, vertical: true)
         if isDownloading {
           if m.usingBackup {
@@ -546,7 +566,7 @@ struct ModelRow: View {
             Text(t("\(Int((m.downloadProgress * 100).rounded())) % av \(Formatting.size(s.info.megabyte))"))
               .font(.system(size: 11.5))
               .monospacedDigit()
-              .foregroundStyle(.white.opacity(0.7))
+              .foregroundStyle(Look.quiet(0.7))
               .fixedSize()
           }
           .padding(.top, 5)
@@ -577,7 +597,7 @@ struct ModelRow: View {
       }
       .fixedSize()
     }
-    .padding(.horizontal, Metrics.input)
+    .padding(.horizontal, Metrics.row)
     .padding(.vertical, 14)
   }
 }
@@ -616,7 +636,7 @@ struct ModelTab: View {
           Text(t("Etter en time")).tag(60)
           Text(t("Aldri")).tag(0)
         }
-        .labelsHidden()
+        .menuLook()
         .fixedSize()
       }
     }
@@ -631,9 +651,9 @@ struct Paragraph: View {
 
   var body: some View {
     Text(text)
-      .font(.system(size: 13.5))
+      .font(.system(size: Look.isPaper ? 14 : 13.5))
       .lineSpacing(3.5)
-      .foregroundStyle(.white.opacity(0.86))
+      .foregroundStyle(Look.body(0.86))
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -645,12 +665,13 @@ struct PrivacyTab: View {
   var body: some View {
     Surface {
       Paragraph(t("**Alt skjer på denne Macen.** Lyden gjøres om til tekst av en modell som kjører lokalt, og teksten ryddes av språkmodellen som følger med macOS. Ingenting av det du sier, sendes noe sted, og Fonem har ingen konto, ingen sporing og ingen kostnad. Nettet brukes bare til å hente talemodellen, til å se etter nye utgaver, og når du selv sender en tilbakemelding."))
-        .padding(Metrics.input)
+        .padding(.horizontal, Metrics.row)
+        .padding(.vertical, Metrics.input)
     }
 
     Caption(t("Det som lagres"))
     Surface {
-      Row(heading: t("Lagre historikk"), help: t("Tekstene du dikterer, vises under Hjem.")) {
+      Row(heading: t("Lagre historikk"), help: Look.isPaper ? t("Tekstene du dikterer, vises under Historikk.") : t("Tekstene du dikterer, vises under Hjem.")) {
         ToggleRow(name: t("Lagre historikk"), isOn: m.field(\.saveHistory))
       }
       Separator()
@@ -670,6 +691,12 @@ struct PrivacyTab: View {
           .disabled(m.rowCount == 0 && m.statistics == Statistics() && !Dictation.shared.hasLastText && RecordingStore.megabyte == 0)
       }
     }
+    if Look.isPaper {
+      // Only the start page from macOS 26 has a writing surface with drafts.
+      Separator()
+      HelpText(t("Uten historikk blir dikteringer på skriveflaten bare i minnet. Kopier utkast før du avslutter. Innsikt teller fortsatt ord og tid."))
+        .padding(.top, 14)
+    }
   }
 }
 
@@ -683,11 +710,12 @@ struct AboutTab: View {
       VStack(alignment: .leading, spacing: 10) {
         Text("Fonem \(m.version)")
           .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(.white)
+          .foregroundStyle(Look.text)
         Paragraph(t("Diktering som skjer på Macen din. Hold en tast, snakk, slipp, og teksten står der markøren er."))
         Paragraph(t("Fonem er bygd på **NB-Whisper** fra Nasjonalbiblioteket, **Whisper** fra OpenAI og **whisper.cpp** for talegjenkjenning, **Silero VAD** for å finne tale i lyden, og språkmodellen i **macOS** for rydding. Glasset i vinduet og i pillen tegnes av macOS selv."))
       }
-      .padding(Metrics.input)
+      .padding(.horizontal, Metrics.row)
+      .padding(.vertical, Metrics.input)
     }
 
     Caption(t("Oppdatering"))
@@ -714,7 +742,7 @@ struct AboutTab: View {
       Separator()
       Row(heading: t("Språkmodellen i macOS"), help: t("Brukes til Smart rydding og kommandomodus.")) {
         if m.languageModelReady {
-          Badge(t("Klar"), tone: Palette.success)
+          Badge(t("Klar"), tone: Look.success)
         } else {
           Badge(Formatting.capitalizeFirst(m.languageModelStatus))
         }
@@ -735,9 +763,9 @@ struct AccessBadge: View {
 
   var body: some View {
     if ok {
-      Badge(t("I orden"), tone: Palette.success)
+      Badge(t("I orden"), tone: Look.success)
     } else {
-      Badge(t("Mangler"), tone: Palette.warning)
+      Badge(t("Mangler"), tone: Look.warning)
     }
   }
 }

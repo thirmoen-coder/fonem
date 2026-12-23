@@ -62,6 +62,7 @@
 "Notatblokk" = "Notepad";
 "⌥ S henter fram et lite flytende notat, uansett hvilken app du står i. Skriv i det eller dikter rett inn." = "⌥ S brings up a small floating note, whatever app you’re in. Type in it or dictate straight into it.";
 "Bakgrunn" = "Background";
+"Lyst, mørkt eller som resten av Macen." = "Light, dark or the same as the rest of your Mac.";
 "Bildet bak glasset i dette vinduet." = "The image behind the glass in this window.";
 "Dis" = "Haze";
 "Natt" = "Night";
@@ -144,6 +145,7 @@
 "Det som lagres" = "What’s stored";
 "Lagre historikk" = "Save history";
 "Tekstene du dikterer, vises under Hjem." = "The text you dictate appears under Home.";
+"Tekstene du dikterer, vises under Historikk." = "The texts you dictate appear under History.";
 "Behold opptakene i 14 dager" = "Keep recordings for 14 days";
 "Da kan du spille av en diktering og transkribere den på nytt. Eldre opptak slettes av seg selv." = "Then you can play back a dictation and transcribe it again. Older recordings are deleted automatically.";
 "Historikken" = "History";

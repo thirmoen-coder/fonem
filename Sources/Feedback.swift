@@ -188,46 +188,25 @@ struct FeedbackFormView: View {
     VStack(alignment: .leading, spacing: 18) {
       VStack(alignment: .leading, spacing: 5) {
         Text(t("Gi tilbakemelding"))
-          .font(.system(size: 19, weight: .semibold))
+          .sheetTitle()
         Text(t("Fant du en feil, eller savner du noe? Alt blir lest, og det er slik Fonem blir bedre."))
-          .font(.system(size: 13))
-          .foregroundStyle(.secondary)
+          .font(.system(size: Look.isPaper ? 14 : 13))
+          .foregroundStyle(Look.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
 
-      Picker(t("Hva det gjelder"), selection: $s.kind) {
-        ForEach(FeedbackKind.allCases, id: \.self) { Text($0.name).tag($0) }
-      }
-      .pickerStyle(.segmented)
-      .labelsHidden()
+      ChoiceBar(t("Hva det gjelder"), FeedbackKind.allCases.map { ($0, $0.name) }, selection: $s.kind)
 
       FormField(name: s.kind.question) {
         TextEditor(text: $s.message)
-          .font(.system(size: 13))
-          .scrollContentBackground(.hidden)
           .focused($focus)
-          .padding(.horizontal, 5)
-          .padding(.vertical, 7)
-          .frame(height: 132)
-          .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(0.07)))
-          .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.6))
-          .overlay(alignment: .topLeading) {
-            if s.message.isEmpty {
-              Text(s.kind.example)
-                .font(.system(size: 13))
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .allowsHitTesting(false)
-            }
-          }
+          .textAreaLook(height: 132, example: s.message.isEmpty ? s.kind.example : nil)
           .accessibilityLabel(s.kind.question)
       }
 
       FormField(name: t("E-post"), help: t("Valgfritt. Bare hvis du vil ha svar.")) {
         TextField(t("navn@eksempel.no"), text: $s.contact)
-          .textFieldStyle(.roundedBorder)
-          .controlSize(.large)
+          .textFieldLook()
       }
 
       VStack(alignment: .leading, spacing: 4) {
@@ -236,7 +215,7 @@ struct FeedbackFormView: View {
           .font(.system(size: 13))
         Text(Feedback.details)
           .font(.system(size: 12))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(Look.secondary)
           .opacity(s.includeDetails ? 1 : 0.4)
           .padding(.leading, 20)
           .fixedSize(horizontal: false, vertical: true)
@@ -246,12 +225,12 @@ struct FeedbackFormView: View {
       if warning.isEmpty {
         Text(t("Sendes først når du trykker Send. Lyd, dikteringer og historikk blir aldri med."))
           .font(.system(size: 12))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(Look.secondary)
           .fixedSize(horizontal: false, vertical: true)
       } else {
         Text(warning)
           .font(.system(size: 12.5))
-          .foregroundStyle(Palette.warning)
+          .foregroundStyle(Look.warning)
           .fixedSize(horizontal: false, vertical: true)
       }
 
@@ -276,6 +255,7 @@ struct FeedbackFormView: View {
     }
     .padding(24)
     .frame(width: 470)
+    .sheetLook()
     .onAppear { focus = true }
     .disabled(s.isSending)
     .interactiveDismissDisabled(s.isSending)

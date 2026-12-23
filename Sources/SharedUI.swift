@@ -14,6 +14,7 @@ enum Metrics {
   static let surfaceRadius: CGFloat = 22       // corner radius on surfaces
   static let airGap: CGFloat = 12        // between surfaces
   static let input: CGFloat = 18         // padding inside a surface
+  static let row: CGFloat = Look.isPaper ? 0 : input   // the sides of a row: on paper it goes all the way out
   static let page: CGFloat = 32        // padding around the content of a page
 }
 
@@ -68,23 +69,35 @@ extension View {
   }
 }
 
-/// A surface with rows stacked vertically, separated by thin lines.
+/// Rows stacked vertically, separated by thin lines. On paper there is no box around them.
 struct Surface<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) { content }
+    if Look.isPaper {
+      VStack(alignment: .leading, spacing: 0) {
+        Separator()
+        content
+      }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .glassSurface()
+    } else {
+      VStack(alignment: .leading, spacing: 0) { content }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassSurface()
+    }
   }
 }
 
 struct Separator: View {
   var body: some View {
-    Rectangle()
-      .fill(.white.opacity(0.09))
-      .frame(height: 1)
-      .padding(.horizontal, Metrics.input)
+    if #available(macOS 26.0, *) {
+      GlassRule()
+    } else {
+      Rectangle()
+        .fill(.white.opacity(0.09))
+        .frame(height: 1)
+        .padding(.horizontal, Metrics.input)
+    }
   }
 }
 
@@ -96,15 +109,25 @@ struct Side<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 0) { content }
-        .frame(maxWidth: width, alignment: .leading)
-        .padding(.horizontal, Metrics.page)
-        .padding(.top, 14)
-        .padding(.bottom, 44)
-        .frame(maxWidth: .infinity)
+    if Look.isPaper {
+      // The same column as the other pages in GlassShell.
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) { content }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.top, 18).padding(.horizontal, 38).frame(maxWidth: 850).padding(.bottom, 40)
+          .frame(maxWidth: .infinity)
+      }
+    } else {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) { content }
+          .frame(maxWidth: width, alignment: .leading)
+          .padding(.horizontal, Metrics.page)
+          .padding(.top, 14)
+          .padding(.bottom, 44)
+          .frame(maxWidth: .infinity)
+      }
+      .softTopEdge()
     }
-    .softTopEdge()
   }
 }
 
@@ -113,16 +136,19 @@ struct PageHeader<Under: View>: View {
   @ViewBuilder var under: Under
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 7) {
+    VStack(alignment: .leading, spacing: Look.isPaper ? 14 : 7) {
       Text(heading)
-        .font(.system(size: 30, weight: .bold))
-        .foregroundStyle(.white)
+        .font(.system(size: 30, weight: Look.isPaper ? .semibold : .bold))
+        .tracking(Look.isPaper ? -0.85 : 0)
+        .foregroundStyle(Look.text)
+        .accessibilityAddTraits(.isHeader)
       under
         .font(.system(size: 14))
-        .foregroundStyle(.white.opacity(0.74))
+        .foregroundStyle(Look.quiet(0.74))
         .fixedSize(horizontal: false, vertical: true)
     }
-    .padding(.bottom, 22)
+    .padding(.top, Look.isPaper ? 13 : 0)
+    .padding(.bottom, Look.isPaper ? 26 : 22)
   }
 }
 
@@ -139,12 +165,16 @@ struct Caption: View {
   init(_ text: String) { self.text = text }
 
   var body: some View {
-    Text(text)
-      .font(.system(size: 12, weight: .semibold))
-      .foregroundStyle(.white.opacity(0.62))
-      .padding(.leading, 6)
-      .padding(.top, 24)
-      .padding(.bottom, 9)
+    if #available(macOS 26.0, *) {
+      GlassSectionHeading(text).padding(.top, 13).padding(.bottom, 3)
+    } else {
+      Text(text)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.62))
+        .padding(.leading, 6)
+        .padding(.top, 24)
+        .padding(.bottom, 9)
+    }
   }
 }
 
@@ -154,10 +184,11 @@ struct HelpText: View {
 
   var body: some View {
     Text(text)
-      .font(.system(size: 12))
-      .foregroundStyle(.white.opacity(0.62))
+      .font(.system(size: Look.isPaper ? 13 : 12))
+      .lineSpacing(Look.isPaper ? 2 : 0)
+      .foregroundStyle(Look.quiet(0.62))
       .fixedSize(horizontal: false, vertical: true)
-      .padding(.horizontal, 6)
+      .padding(.horizontal, Look.isPaper ? 0 : 6)
   }
 }
 
@@ -171,23 +202,25 @@ struct Row<Control: View>: View {
 
   var body: some View {
     HStack(alignment: .center, spacing: 16) {
-      VStack(alignment: .leading, spacing: 3) {
+      VStack(alignment: .leading, spacing: Look.isPaper ? 4 : 3) {
         Text(heading)
-          .font(.system(size: 13.5, weight: .medium))
-          .foregroundStyle(.white)
+          .font(.system(size: Look.isPaper ? 15 : 13.5, weight: .medium))
+          .foregroundStyle(Look.text)
         if !help.isEmpty {
           Text(help)
-            .font(.system(size: 12))
-            .foregroundStyle(.white.opacity(0.62))
+            .font(.system(size: Look.isPaper ? 13 : 12))
+            .lineSpacing(Look.isPaper ? 2 : 0)
+            .foregroundStyle(Look.quiet(0.62))
             .fixedSize(horizontal: false, vertical: true)
         }
       }
+      .frame(maxWidth: Look.isPaper ? 540 : nil, alignment: .leading)
       Spacer(minLength: 12)
       HStack(spacing: 8) { control }
         .fixedSize()
     }
-    .padding(.horizontal, Metrics.input)
-    .padding(.vertical, 13)
+    .padding(.horizontal, Metrics.row)
+    .padding(.vertical, Look.isPaper ? 14 : 13)
     .frame(minHeight: 52)
   }
 }
@@ -206,11 +239,11 @@ struct Keycap: View {
   var body: some View {
     Text(text)
       .font(.system(size: large ? 17 : 11.5, weight: .medium, design: .rounded))
-      .foregroundStyle(.white.opacity(0.95))
+      .foregroundStyle(Look.body(0.95))
       .padding(.horizontal, large ? 13 : 6)
       .frame(minWidth: large ? 44 : 22, minHeight: large ? 40 : 20)
-      .background(RoundedRectangle(cornerRadius: large ? 11 : 6, style: .continuous).fill(.white.opacity(0.13)))
-      .overlay(RoundedRectangle(cornerRadius: large ? 11 : 6, style: .continuous).strokeBorder(.white.opacity(0.2), lineWidth: 0.6))
+      .background(RoundedRectangle(cornerRadius: large ? 11 : 6, style: .continuous).fill(Look.fill(0.055, glass: 0.13)))
+      .overlay(RoundedRectangle(cornerRadius: large ? 11 : 6, style: .continuous).strokeBorder(Look.fill(0.16, glass: 0.2), lineWidth: 0.6))
   }
 }
 
@@ -262,33 +295,43 @@ struct Tile: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       Text(name)
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(.white.opacity(0.7))
+        .font(.system(size: Look.isPaper ? 13 : 12, weight: .medium))
+        .foregroundStyle(Look.quiet(0.7))
       HStack(alignment: .firstTextBaseline, spacing: 5) {
         Text(numbers)
-          .font(.system(size: 32, weight: .semibold))
+          .font(.system(size: Look.isPaper ? 30 : 32, weight: .semibold))
           .monospacedDigit()
-          .foregroundStyle(.white)
+          .tracking(Look.isPaper ? -0.85 : 0)
+          .foregroundStyle(Look.text)
           .contentTransition(.numericText())
           .lineLimit(1)
           .minimumScaleFactor(0.6)
         if !unit.isEmpty {
           Text(unit)
             .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(.white.opacity(0.7))
+            .foregroundStyle(Look.quiet(0.7))
         }
       }
       .frame(height: 38, alignment: .bottomLeading)
       .padding(.top, 9)
       Text(under.isEmpty ? " " : under)
-        .font(.system(size: 12))
-        .foregroundStyle(.white.opacity(0.62))
+        .font(.system(size: Look.isPaper ? 13 : 12))
+        .foregroundStyle(Look.quiet(0.62))
         .lineLimit(1)
+        .minimumScaleFactor(0.85)
         .padding(.top, 5)
     }
-    .padding(Metrics.input)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .glassSurface()
+    .modifier(TileGround())
+  }
+}
+
+private struct TileGround: ViewModifier {
+  func body(content: Content) -> some View {
+    if Look.isPaper {
+      content.padding(.vertical, 18).padding(.trailing, 10).frame(maxWidth: .infinity, alignment: .leading)
+    } else {
+      content.padding(Metrics.input).frame(maxWidth: .infinity, alignment: .leading).glassSurface()
+    }
   }
 }
 
@@ -302,26 +345,36 @@ struct Banner<Buttons: View>: View {
     HStack(alignment: .center, spacing: 13) {
       Image(systemName: "exclamationmark.triangle.fill")
         .font(.system(size: 16, weight: .semibold))
-        .foregroundStyle(Palette.warning)
+        .foregroundStyle(Look.warning)
         .frame(width: 22)
       VStack(alignment: .leading, spacing: 2) {
         Text(heading)
-          .font(.system(size: 13.5, weight: .semibold))
-          .foregroundStyle(.white)
+          .font(.system(size: Look.isPaper ? 14 : 13.5, weight: .semibold))
+          .foregroundStyle(Look.text)
         Text(text)
-          .font(.system(size: 12.5))
-          .foregroundStyle(.white.opacity(0.72))
+          .font(.system(size: Look.isPaper ? 13 : 12.5))
+          .foregroundStyle(Look.quiet(0.72))
           .fixedSize(horizontal: false, vertical: true)
       }
       Spacer(minLength: 10)
       HStack(spacing: 8) { buttons }
         .fixedSize()
     }
-    .padding(.horizontal, Metrics.input)
+    .padding(.horizontal, Look.isPaper ? 14 : Metrics.input)
     .padding(.vertical, 13)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .glassSurface(tone: Palette.warning.opacity(0.16))
+    .modifier(BannerGround())
     .padding(.bottom, Metrics.airGap)
+  }
+}
+
+private struct BannerGround: ViewModifier {
+  func body(content: Content) -> some View {
+    if Look.isPaper {
+      content.background(Look.warning.opacity(0.1), in: .rect(cornerRadius: 15))
+    } else {
+      content.glassSurface(tone: Palette.warning.opacity(0.16))
+    }
   }
 }
 
@@ -344,14 +397,14 @@ struct EmptyState<Handling: View>: View {
     VStack(spacing: 0) {
       Image(systemName: symbol)
         .font(.system(size: 26, weight: .regular))
-        .foregroundStyle(.white.opacity(0.55))
+        .foregroundStyle(Look.quiet(0.55))
         .padding(.bottom, 12)
       Text(heading)
         .font(.system(size: 16, weight: .semibold))
-        .foregroundStyle(.white)
+        .foregroundStyle(Look.text)
       Text(text)
-        .font(.system(size: 13))
-        .foregroundStyle(.white.opacity(0.7))
+        .font(.system(size: Look.isPaper ? 14 : 13))
+        .foregroundStyle(Look.quiet(0.7))
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 440)
@@ -360,9 +413,15 @@ struct EmptyState<Handling: View>: View {
         .padding(.top, 16)
     }
     .padding(.horizontal, 28)
-    .padding(.vertical, 38)
+    .padding(.vertical, Look.isPaper ? 70 : 38)
     .frame(maxWidth: .infinity)
-    .glassSurface()
+    .modifier(EmptyGround())
+  }
+}
+
+private struct EmptyGround: ViewModifier {
+  func body(content: Content) -> some View {
+    if Look.isPaper { content } else { content.glassSurface() }
   }
 }
 
@@ -387,10 +446,10 @@ struct Badge: View {
   var body: some View {
     Text(text)
       .font(.system(size: 11, weight: .semibold))
-      .foregroundStyle(tone ?? .white.opacity(0.8))
+      .foregroundStyle(tone ?? Look.quiet(0.8))
       .padding(.horizontal, 8)
       .frame(height: 20)
-      .background(Capsule().fill((tone ?? .white).opacity(tone == nil ? 0.12 : 0.18)))
+      .background(Capsule().fill((tone ?? Look.text).opacity(tone == nil ? (Look.isPaper ? 0.06 : 0.12) : (Look.isPaper ? 0.12 : 0.18))))
   }
 }
 
@@ -413,11 +472,11 @@ struct IconButton: View {
         } else {
           Image(systemName: symbol)
             .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(active ? Palette.accent : .white.opacity(hoverState.over ? 1 : 0.86))
+            .foregroundStyle(active ? Look.accent : Look.body(hoverState.over ? 1 : 0.86))
         }
       }
       .frame(width: 28, height: 28)
-      .background(Circle().fill(.white.opacity(hoverState.over ? 0.2 : 0.1)))
+      .background(Circle().fill(Look.fill(hoverState.over ? 0.1 : 0.045, glass: hoverState.over ? 0.2 : 0.1)))
       .contentShape(Circle())
     }
     .buttonStyle(.plain)
@@ -431,16 +490,25 @@ struct IconButton: View {
 extension View {
   /// Button inside a surface: the system's own capsule.
   /// Only the main action carries the app's color. The rest are neutral, and whatever deletes is red.
-  func capsuleButton(prominent: Bool = false, destructive: Bool = false) -> some View {
-    Group {
-      if prominent {
-        self.buttonStyle(.borderedProminent)
+  /// On paper the main action is filled with ink instead, as on the other pages.
+  @ViewBuilder func capsuleButton(prominent: Bool = false, destructive: Bool = false) -> some View {
+    if #available(macOS 26.0, *) {
+      if destructive {
+        self.buttonStyle(GlassInkButton()).foregroundStyle(Look.danger)
       } else {
-        self.buttonStyle(.bordered).tint(destructive ? Palette.audioRecording : Color.white)
+        self.buttonStyle(GlassInkButton(prominent: prominent))
       }
+    } else {
+      Group {
+        if prominent {
+          self.buttonStyle(.borderedProminent)
+        } else {
+          self.buttonStyle(.bordered).tint(destructive ? Palette.audioRecording : Color.white)
+        }
+      }
+      .buttonBorderShape(.capsule)
+      .controlSize(.regular)
     }
-    .buttonBorderShape(.capsule)
-    .controlSize(.regular)
   }
 }
 
@@ -454,10 +522,10 @@ struct NoticeView: View {
     HStack(spacing: 8) {
       Image(systemName: notice.failure ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
         .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(notice.failure ? Palette.warning : Palette.success)
+        .foregroundStyle(notice.failure ? Look.warning : Look.success)
       Text(notice.text)
         .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(.white)
+        .foregroundStyle(Look.text)
         .fixedSize(horizontal: false, vertical: true)
     }
     .padding(.horizontal, 16)

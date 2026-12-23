@@ -2,7 +2,8 @@ import SwiftUI
 
 // ============================================================
 //  Onboarding: what must be in place before the first dictation.
-//  Five steps on one glass card, in the middle of the window.
+//  Five steps in the middle of the window: straight on the paper
+//  with the wave below from macOS 26, on a glass card on macOS 15.
 // ============================================================
 
 struct Onboarding: View {
@@ -40,7 +41,7 @@ struct Onboarding: View {
         HStack(spacing: 6) {
           ForEach(0..<Self.steps.count, id: \.self) { i in
             Capsule()
-              .fill(.white.opacity(i == n ? 0.95 : 0.26))
+              .fill(Look.fill(i == n ? 0.9 : 0.2, glass: i == n ? 0.95 : 0.26))
               .frame(width: i == n ? 18 : 6, height: 6)
           }
         }
@@ -80,18 +81,83 @@ struct Onboarding: View {
       }
       .padding(.top, 26)
     }
-    .padding(34)
-    .frame(width: 600)
-    .glassSurface(radius: 32, tone: Color.black.opacity(0.3))
-    .padding(40)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background { Backdrop(name: m.i.backdrop) }
+    .modifier(OnboardingGround(m: m, step: n))
     .navigationTitle("Fonem")
   }
 
   private func ga(to n: Int) {
     m.cancelCapture()
     withAnimation(.easeInOut(duration: 0.22)) { m.onboardingStep = n }
+  }
+}
+
+/// What the steps lie on.
+private struct OnboardingGround: ViewModifier {
+  @ObservedObject var m: AppModel
+  let step: Int
+
+  func body(content: Content) -> some View {
+    if #available(macOS 26.0, *) {
+      OnboardingPaper(m: m, step: step, content: content)
+    } else {
+      content
+        .padding(34)
+        .frame(width: 600)
+        .glassSurface(radius: 32, tone: Color.black.opacity(0.3))
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { Backdrop(name: m.i.backdrop) }
+    }
+  }
+}
+
+/// The start page before there is anything on it: the name at the top left and the wave along the bottom.
+/// The wave moves with the voice while the last step is tried.
+@available(macOS 26.0, *)
+private struct OnboardingPaper<Content: View>: View {
+  @ObservedObject var m: AppModel
+  let step: Int
+  let content: Content
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  @Environment(\.accessibilityReduceTransparency) private var opaque
+
+  var body: some View {
+    let listening = m.phase == .recording || m.phase == .handsFree
+    // Full strength on the welcome and when it is alive; otherwise it steps back behind the text.
+    let strength = step == 0 || listening ? 1 : 0.4
+    GeometryReader { bounds in
+      ZStack(alignment: .top) {
+        GlassInk.paper
+        VStack(spacing: 0) {
+          Spacer()
+          GlassVoiceField(recorder: Dictation.shared.recorder, live: listening, responding: m.phase == .processing)
+            .frame(height: bounds.size.height * 0.42)
+            .opacity(strength * (opaque ? 0.5 : 1))
+            .offset(y: bounds.size.height * (strength == 1 ? 0.08 : 0.11))
+            .animation(reduce ? nil : .smooth(duration: 0.5), value: strength)
+            .accessibilityHidden(true)
+        }.clipped()
+        VStack(spacing: 0) {
+          HStack {
+            GlassFonemWordmark()
+            Spacer()
+            Button { m.giveFeedback() } label: {
+              HStack(spacing: 7) {
+                Image(systemName: "bubble.left.and.text.bubble.right")
+                Text(t("Gi tilbakemelding"))
+              }.font(.system(size: 14, weight: .medium)).padding(.horizontal, 14).frame(minHeight: 39).contentShape(Capsule())
+            }.buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
+          }.padding(.leading, 104).padding(.trailing, 19).frame(height: 64)
+          Spacer(minLength: 0)
+          content.frame(width: 580)
+          Spacer(minLength: 0)
+          // The eye puts the middle a little above the middle.
+          Spacer(minLength: 0).frame(maxHeight: 90)
+        }.padding(.bottom, 24)
+      }
+    }
+    .ignoresSafeArea()
+    .foregroundStyle(GlassInk.text).tint(GlassInk.accent)
   }
 }
 
@@ -102,12 +168,14 @@ struct StepTitle: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 9) {
       Text(heading)
-        .font(.system(size: 27, weight: .bold))
-        .foregroundStyle(.white)
+        .font(.system(size: Look.isPaper ? 30 : 27, weight: Look.isPaper ? .semibold : .bold))
+        .tracking(Look.isPaper ? -0.85 : 0)
+        .accessibilityAddTraits(.isHeader)
+        .foregroundStyle(Look.text)
       Text(intro)
         .font(.system(size: 14.5))
         .lineSpacing(3)
-        .foregroundStyle(.white.opacity(0.78))
+        .foregroundStyle(Look.quiet(0.78))
         .fixedSize(horizontal: false, vertical: true)
     }
     .padding(.bottom, 22)
@@ -126,22 +194,34 @@ struct Requirement<Control: View>: View {
       VStack(alignment: .leading, spacing: 3) {
         Text(heading)
           .font(.system(size: 14, weight: .semibold))
-          .foregroundStyle(.white)
+          .foregroundStyle(Look.text)
         Text(text)
-          .font(.system(size: 12.5))
-          .foregroundStyle(.white.opacity(0.7))
+          .font(.system(size: Look.isPaper ? 13 : 12.5))
+          .foregroundStyle(Look.quiet(0.7))
           .fixedSize(horizontal: false, vertical: true)
       }
       Spacer(minLength: 8)
       HStack(spacing: 8) { control }.fixedSize()
     }
-    .padding(.horizontal, 15)
-    .padding(.vertical, 13)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(
-      ConcentricFill(warning ? Palette.warning.opacity(0.14) : Color.white.opacity(0.07), minimum: 14)
-    )
-    .padding(.bottom, 10)
+    .modifier(StepBox(warning: warning))
+    .padding(.bottom, Look.isPaper && !warning ? 0 : 10)
+  }
+}
+
+/// The ground under one item in a step: a rule above it on paper, a lighter box on the glass card.
+struct StepBox: ViewModifier {
+  var warning = false
+
+  func body(content: Content) -> some View {
+    if Look.isPaper, !warning {
+      content.padding(.vertical, 15).frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Separator() }
+    } else {
+      content.padding(.horizontal, 15).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          ConcentricFill(warning ? Look.warning.opacity(Look.isPaper ? 0.1 : 0.14) : Color.white.opacity(0.07), minimum: 14)
+        )
+    }
   }
 }
 
@@ -151,7 +231,7 @@ struct DoneLabel: View {
   var body: some View {
     Label(text, systemImage: "checkmark.circle.fill")
       .font(.system(size: 13, weight: .semibold))
-      .foregroundStyle(Palette.success)
+      .foregroundStyle(Look.success)
   }
 }
 
@@ -178,16 +258,16 @@ struct WelcomeStep: View {
           HStack(alignment: .center, spacing: 14) {
             Image(systemName: symbol)
               .font(.system(size: 15, weight: .semibold))
-              .foregroundStyle(Palette.accent)
+              .foregroundStyle(Look.accent)
               .frame(width: 38, height: 38)
-              .background(Circle().fill(.white.opacity(0.09)))
+              .background(Circle().fill(Look.isPaper ? Look.accent.opacity(0.1) : .white.opacity(0.09)))
             VStack(alignment: .leading, spacing: 2) {
               Text(heading)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Look.text)
               Text(text)
                 .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.72))
+                .foregroundStyle(Look.quiet(0.72))
                 .fixedSize(horizontal: false, vertical: true)
             }
           }
@@ -241,7 +321,7 @@ struct ModelStep: View {
       HStack(spacing: 10) {
         Text(t("Språket du snakker"))
           .font(.system(size: 13.5, weight: .medium))
-          .foregroundStyle(.white)
+          .foregroundStyle(Look.text)
         Spacer(minLength: 12)
         Picker(t("Språket du snakker"), selection: Binding(get: { m.i.language }, set: { m.chooseSpokenLanguage($0) })) {
           Text(SpeechLanguage.name(SpeechLanguage.auto)).tag(SpeechLanguage.auto)
@@ -250,26 +330,35 @@ struct ModelStep: View {
           Divider()
           ForEach(SpeechLanguage.otherLanguages, id: \.self) { k in Text(SpeechLanguage.name(k)).tag(k) }
         }
-        .labelsHidden()
+        .menuLook()
         .fixedSize()
         .disabled(m.downloading != nil)
       }
       .padding(.bottom, 14)
       if let s = model {
         ModelRow(m: m, s: s)
-          .padding(.horizontal, -3)
-          .background(ConcentricFill(.white.opacity(0.07), minimum: 14))
+          .modifier(ModelBox())
         if s.installed {
           DoneLabel(text: t("Modellen er på plass."))
             .padding(.top, 14)
         } else if let failure = m.downloadError {
           Text(failure)
             .font(.system(size: 12.5))
-            .foregroundStyle(Palette.warning)
+            .foregroundStyle(Look.warning)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 12)
         }
       }
+    }
+  }
+}
+
+private struct ModelBox: ViewModifier {
+  func body(content: Content) -> some View {
+    if Look.isPaper {
+      content.overlay(alignment: .top) { Separator() }.overlay(alignment: .bottom) { Separator() }
+    } else {
+      content.padding(.horizontal, -3).background(ConcentricFill(.white.opacity(0.07), minimum: 14))
     }
   }
 }
@@ -285,10 +374,8 @@ struct HotkeyStep: View {
         Spacer(minLength: 8)
         HStack(spacing: 8) { HotkeyPicker(m: m) }.fixedSize()
       }
-      .padding(.horizontal, 15)
-      .padding(.vertical, 13)
-      .background(ConcentricFill(.white.opacity(0.07), minimum: 14))
-      .padding(.bottom, 10)
+      .modifier(StepBox())
+      .padding(.bottom, Look.isPaper ? 4 : 10)
 
       ForEach(m.competitors, id: \.self) { name in
         Requirement(heading: t("\(name) kjører også"), text: t("Lytter den på samme tast, starter begge samtidig. Avslutt den, eller velg en annen tast over."), warning: true) {
@@ -330,12 +417,19 @@ struct TryItStep: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 11)
         .frame(height: 128)
-        .background(ConcentricFill(.white.opacity(0.08), minimum: 14))
+        .background(ConcentricFill(Look.isPaper ? Look.paper : .white.opacity(0.08), minimum: 14))
+        .overlay {
+          // Opaque with a line, because the wave passes behind it.
+          if Look.isPaper {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+              .strokeBorder(focus ? Look.accent : Look.fill(0.16, glass: 0), lineWidth: 1.2)
+          }
+        }
         .overlay(alignment: .topLeading) {
           if m.testText.isEmpty {
             Text(t("Teksten din dukker opp her …"))
               .font(.system(size: 14))
-              .foregroundStyle(.white.opacity(0.4))
+              .foregroundStyle(Look.quiet(0.4))
               .padding(.horizontal, 14)
               .padding(.vertical, 11)
               .allowsHitTesting(false)
@@ -348,20 +442,20 @@ struct TryItStep: View {
           Text(t("Noe mangler fortsatt. Gå tilbake og fullfør stegene, så virker dikteringen."))
         } else if isListening {
           HStack(spacing: 7) {
-            Circle().fill(Palette.audioRecording).frame(width: 7, height: 7)
+            Circle().fill(Look.danger).frame(width: 7, height: 7)
             Text(t("Lytter …"))
           }
         } else if m.phase == .processing {
           Text(t("Skriver …"))
         } else if m.testWorked {
           Label(t("Det virker. Sånn dikterer du i alle apper."), systemImage: "checkmark.circle.fill")
-            .foregroundStyle(Palette.success)
+            .foregroundStyle(Look.success)
         } else {
           Text(t("Tips: dobbelttrykk \(m.hotkey) for å diktere uten å holde."))
         }
       }
       .font(.system(size: 12.5, weight: .medium))
-      .foregroundStyle(.white.opacity(0.72))
+      .foregroundStyle(Look.quiet(0.72))
       .padding(.top, 13)
     }
     .onAppear { focus = true }

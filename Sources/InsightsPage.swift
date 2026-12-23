@@ -107,11 +107,11 @@ enum InsightMath {
   /// The colour for a level: one hue, stronger the more there is.
   static func color(_ tier: Int) -> Color {
     switch tier {
-    case 1: return Palette.accent.opacity(0.32)
-    case 2: return Palette.accent.opacity(0.54)
-    case 3: return Palette.accent.opacity(0.78)
-    case 4: return Palette.accent
-    default: return .white.opacity(0.08)
+    case 1: return Look.chart.opacity(0.32)
+    case 2: return Look.chart.opacity(0.54)
+    case 3: return Look.chart.opacity(0.78)
+    case 4: return Look.chart
+    default: return Look.fill(0.055, glass: 0.08)
     }
   }
 }
@@ -127,6 +127,7 @@ struct InsightsPage: View {
       if n.total == 0 {
         EmptyState(symbol: "chart.bar", heading: t("Ingen tall ennå"), text: t("Hold \(m.hotkey) og dikter noe, så begynner tellingen."))
       } else {
+        if Look.isPaper { Separator() }
         GlassGroup(spacing: Metrics.airGap) {
           HStack(spacing: Metrics.airGap) {
             Tile(name: t("Ord diktert"), numbers: Formatting.numbers(n.word), under: "\(Formatting.numbers(n.total)) \(n.total == 1 ? t("diktering") : t("dikteringer"))")
@@ -136,13 +137,15 @@ struct InsightsPage: View {
           }
         }
 
+        if Look.isPaper { Separator() }
+
         BarChart(m: m)
           .padding(.top, Metrics.airGap)
 
         Heatmap(days: m.statistics.days)
           .padding(.top, Metrics.airGap)
 
-        HStack(alignment: .top, spacing: Metrics.airGap) {
+        HStack(alignment: .top, spacing: Look.isPaper ? 44 : Metrics.airGap) {
           let apps = m.statistics.apps.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(6).map { (Formatting.appName($0.key), $0.value) }
           let categories = m.statistics.categories.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
             .map { (InsightMath.categoryNames[$0.key] ?? Formatting.capitalizeFirst($0.key), $0.value) }
@@ -174,22 +177,16 @@ struct BarChart: View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
         Text(m.timeRange == "30d" ? t("Ord per dag") : t("Ord per uke"))
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(.white)
+          .panelHeading()
         Spacer()
-        Picker(t("Tidsrom"), selection: $m.timeRange) {
-          Text(t("30 dager")).tag("30d")
-          Text(t("12 uker")).tag("12u")
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
+        ChoiceBar(t("Tidsrom"), [("30d", t("30 dager")), ("12u", t("12 uker"))], selection: $m.timeRange)
+          .fixedSize()
       }
 
       Chart(points) { p in
         BarMark(x: .value(t("Tid"), p.id), y: .value(t("Antall ord"), p.word), width: .ratio(0.62))
           .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4, style: .continuous))
-          .foregroundStyle(selected == nil || selected?.id == p.id ? Palette.accent : Palette.accent.opacity(0.42))
+          .foregroundStyle(selected == nil || selected?.id == p.id ? Look.chart : Look.chart.opacity(0.42))
       }
       .chartYScale(domain: 0...peak)
       .chartXAxis {
@@ -198,7 +195,7 @@ struct BarChart: View {
             if let id = v.as(String.self), let card = shortLabels[id] {
               Text(card)
                 .font(.system(size: 10.5))
-                .foregroundStyle(.white.opacity(0.58))
+                .foregroundStyle(Look.quiet(0.58))
                 .fixedSize()
             }
           }
@@ -206,13 +203,13 @@ struct BarChart: View {
       }
       .chartYAxis {
         AxisMarks(position: .trailing, values: [0, peak / 2, peak]) { v in
-          AxisGridLine().foregroundStyle(.white.opacity(0.1))
+          AxisGridLine().foregroundStyle(Look.fill(0.09, glass: 0.1))
           AxisValueLabel {
             if let numbers = v.as(Int.self) {
               Text(Formatting.numbers(numbers))
                 .font(.system(size: 10.5))
                 .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.58))
+                .foregroundStyle(Look.quiet(0.58))
             }
           }
         }
@@ -225,19 +222,17 @@ struct BarChart: View {
       Group {
         if let v = selected {
           let rest = t(" · \(Formatting.numbers(v.word)) ord") + (v.total > 0 ? " · \(Formatting.numbers(v.total)) \(v.total == 1 ? t("diktering") : t("dikteringer"))" : "")
-          Text("\(Text(v.name).fontWeight(.semibold).foregroundStyle(.white))\(rest)")
+          Text("\(Text(v.name).fontWeight(.semibold).foregroundStyle(Look.text))\(rest)")
         } else {
           Text(t("Hold pekeren over en søyle for å lese av."))
         }
       }
       .font(.system(size: 12))
-      .foregroundStyle(.white.opacity(0.66))
+      .foregroundStyle(Look.quiet(0.66))
       .frame(height: 18)
       .padding(.top, 10)
     }
-    .padding(Metrics.input)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .glassSurface()
+    .panel()
     .onChange(of: m.timeRange) { m.selectedBar = nil }
   }
 }
@@ -251,12 +246,11 @@ struct Heatmap: View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
         Text(t("Dag for dag"))
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(.white)
+          .panelHeading()
         Spacer()
         Text(t("Siste 26 uker"))
           .font(.system(size: 12))
-          .foregroundStyle(.white.opacity(0.62))
+          .foregroundStyle(Look.quiet(0.62))
       }
 
       HStack(spacing: 4) {
@@ -272,7 +266,7 @@ struct Heatmap: View {
           }
         }
       }
-      .frame(maxWidth: 640)
+      .frame(maxWidth: Look.isPaper ? .infinity : 640)
       .padding(.top, 16)
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(t("Ord per dag de siste 26 ukene"))
@@ -289,13 +283,11 @@ struct Heatmap: View {
         Text(t("Mer"))
       }
       .font(.system(size: 11.5))
-      .foregroundStyle(.white.opacity(0.6))
-      .frame(maxWidth: 640)
+      .foregroundStyle(Look.quiet(0.6))
+      .frame(maxWidth: Look.isPaper ? .infinity : 640)
       .padding(.top, 12)
     }
-    .padding(Metrics.input)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .glassSurface()
+    .panel()
   }
 }
 
@@ -309,13 +301,12 @@ struct BarList: View {
     let maximum = max(1, rows.map(\.1).max() ?? 1)
     VStack(alignment: .leading, spacing: 0) {
       Text(heading)
-        .font(.system(size: 15, weight: .semibold))
-        .foregroundStyle(.white)
+        .panelHeading()
         .padding(.bottom, 14)
       if rows.isEmpty {
         Text(emptyMessage)
           .font(.system(size: 12.5))
-          .foregroundStyle(.white.opacity(0.62))
+          .foregroundStyle(Look.quiet(0.62))
       }
       VStack(spacing: 12) {
         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
@@ -323,19 +314,19 @@ struct BarList: View {
             HStack {
               Text(row.0)
                 .font(.system(size: 13))
-                .foregroundStyle(.white)
+                .foregroundStyle(Look.text)
                 .lineLimit(1)
               Spacer()
               Text(t("\(Formatting.numbers(row.1)) ord"))
                 .font(.system(size: 12))
                 .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.62))
+                .foregroundStyle(Look.quiet(0.62))
             }
             GeometryReader { g in
               ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.09))
+                Capsule().fill(Look.fill(0.07, glass: 0.09))
                 Capsule()
-                  .fill(Palette.accent)
+                  .fill(Look.chart)
                   .frame(width: max(6, g.size.width * CGFloat(row.1) / CGFloat(maximum)))
               }
             }
@@ -345,8 +336,6 @@ struct BarList: View {
       }
       Spacer(minLength: 0)
     }
-    .padding(Metrics.input)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .glassSurface()
+    .panel(fills: true)
   }
 }

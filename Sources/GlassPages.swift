@@ -69,7 +69,7 @@ struct GlassPages: View {
     }
     Text(t("Fonem skriver ned det som blir sagt i samtalene dine: mikrofonen din som «Meg», lyden fra Macen som «Andre». Lyden lagres ikke, og teksten blir på Macen."))
       .foregroundStyle(GlassInk.grey).padding(.bottom, 10)
-    Toggle(t("Oppdag samtaler"), isOn: m.field(\.detectCalls)).toggleStyle(.switch).padding(.vertical, 12)
+    Toggle(t("Oppdag samtaler"), isOn: m.field(\.detectCalls)).toggleStyle(.switch).tint(Look.control).padding(.vertical, 12)
       .help(t("Når Zoom, Teams, Meet, FaceTime, WhatsApp eller en nettleser bruker mikrofonen, spør Fonem om du vil ta møtenotat."))
     GlassRule()
     if let live = m.meetings.first(where: { $0.id == m.activeMeeting }) {
@@ -214,9 +214,8 @@ struct GlassPages: View {
   @ViewBuilder private var style: some View {
     let category = StyleCategory.all.first { $0.id == m.styleCategory } ?? StyleCategory.all[0]
     let selected = m.i[keyPath: category.field]
-    Picker(t("Bruk i"), selection: $m.styleCategory) {
-      ForEach(StyleCategory.all) { c in Text(c.name).tag(c.id) }
-    }.labelsHidden().pickerStyle(.segmented).fixedSize().padding(.bottom, 14)
+    ChoiceBar(t("Bruk i"), StyleCategory.all.map { ($0.id, $0.name) }, selection: $m.styleCategory, large: true)
+      .padding(.bottom, 18)
     Text(t("Skriveflaten bruker «Alt annet». Med hurtigtasten følger stilen appen du dikterer i."))
       .fontWeight(.medium).padding(.bottom, 7)
     Text(t("I KI-apper og kodeverktøy som Claude, ChatGPT, Cursor og Terminal skriver Fonem alltid med full tegnsetting, så modellen i den andre enden forstår deg best mulig."))
@@ -257,10 +256,10 @@ private struct GlassStudioEditor: View {
   var body: some View {
     Color.clear.frame(width: 1, height: 1)
       .sheet(isPresented: $word.isPresented) {
-        WordFormView(m: m, s: word).preferredColorScheme(.dark)
+        WordFormView(m: m, s: word)
       }
       .sheet(isPresented: $snippet.isPresented) {
-        SnippetFormView(m: m, s: snippet).preferredColorScheme(.dark)
+        SnippetFormView(m: m, s: snippet)
       }
   }
 }

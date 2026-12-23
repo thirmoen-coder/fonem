@@ -29,6 +29,7 @@ struct RootView: View {
   @ObservedObject var feedback: FeedbackForm = AppModel.shared.feedbackForm
   @ObservedObject var updates = Updates.shared
 
+  /// GlassShell shows its own notices.
   private var usesGlass: Bool {
     if #available(macOS 26.0, *) { return m.i.onboardingDone && !m.forceOnboarding }
     return false
@@ -47,19 +48,22 @@ struct RootView: View {
         }
       } else {
         // The ones who get stuck here are the ones who need to say so.
+        // On paper the button is at the top, where it is on every other page.
         Onboarding(m: m)
           .overlay(alignment: .bottomLeading) {
-            FeedbackButton { m.giveFeedback() }
-              .fixedSize()
-              .padding(12)
+            if !Look.isPaper {
+              FeedbackButton { m.giveFeedback() }
+                .fixedSize()
+                .padding(12)
+            }
           }
       }
     }
     .onChange(of: !m.missingMicrophone && m.accessibility, initial: true) {
       if !m.missingMicrophone && m.accessibility { updates.finishAccessReview() }
     }
-    .sheet(isPresented: $feedback.isPresented) { FeedbackFormView(m: m, s: feedback).preferredColorScheme(.dark) }
-    .sheet(isPresented: $updates.isPresented) { UpdateView(u: updates).preferredColorScheme(.dark) }
+    .sheet(isPresented: $feedback.isPresented) { FeedbackFormView(m: m, s: feedback) }
+    .sheet(isPresented: $updates.isPresented) { UpdateView(u: updates) }
     .overlay(alignment: .bottom) {
       if !usesGlass, let b = m.notice {
         NoticeView(notice: b)
@@ -67,8 +71,8 @@ struct RootView: View {
           .transition(.move(edge: .bottom).combined(with: .opacity))
       }
     }
-    .tint(Palette.accent)
-    .preferredColorScheme(usesGlass ? nil : .dark)
+    .tint(Look.accent)
+    .preferredColorScheme(Look.isPaper ? nil : .dark)
   }
 }
 
@@ -174,18 +178,18 @@ struct StatusBar: View {
       Circle()
         .fill(s.tone)
         .frame(width: 7, height: 7)
-        .shadow(color: s.tone.opacity(0.7), radius: 4)
-        .frame(width: 22)
+        .shadow(color: s.tone.opacity(Look.isPaper ? 0 : 0.7), radius: 4)
+        .frame(width: Look.isPaper ? 14 : 22)
       Text(s.text)
-        .font(.system(size: 12))
-        .foregroundStyle(.secondary)
+        .font(.system(size: Look.isPaper ? 15 : 12, weight: Look.isPaper ? .medium : .regular))
+        .foregroundStyle(Look.isPaper ? AnyShapeStyle(Look.text) : AnyShapeStyle(.secondary))
         .lineLimit(1)
       if s.keyStroke { KeyCombo(m.hotkey) }
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, 17)
-    .padding(.top, 14)
-    .padding(.bottom, 8)
+    .padding(.horizontal, Look.isPaper ? 0 : 17)
+    .padding(.top, Look.isPaper ? 0 : 14)
+    .padding(.bottom, Look.isPaper ? 0 : 8)
     .accessibilityElement(children: .combine)
   }
 }
