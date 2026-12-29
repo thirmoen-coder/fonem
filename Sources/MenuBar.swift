@@ -73,7 +73,11 @@ final class MenuBar: NSObject, NSMenuDelegate {
         _ = menuItem(t("Stopp møtenotat (\(Meetings.timestamp(MeetingRecorder.shared.seconds)))"), #selector(stopMeeting), isOn: !MeetingRecorder.shared.finishing)
       } else {
         let call = CallWatcher.shared.active
-        _ = menuItem(call.map { t("Ta møtenotat fra \($0.app)") } ?? t("Start møtenotat"), #selector(startMeeting))
+        let start = menuItem(call.map { t("Ta møtenotat fra \($0.app)") } ?? t("Start møtenotat"), #selector(startMeeting))
+        if !Hotkey.meetingShortcut(i).isEmpty {
+          start.keyEquivalent = "m"
+          start.keyEquivalentModifierMask = [.control, .shift, .command]
+        }
       }
     }
 
@@ -159,12 +163,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
   }
 
   @objc private func reveal() { MainWindow.shared.present() }
-  @objc private func startMeeting() {
-    let call = CallWatcher.shared.active
-    if MeetingRecorder.shared.start(app: call?.app ?? "", fromCall: call != nil) {
-      Dictation.shared.showCard(Card(heading: t("Møtenotatet er i gang"), text: t("Stopp det fra menylinja eller under Møter i Fonem."), seconds: 4))
-    }
-  }
+  @objc private func startMeeting() { Meetings.startFromBackground() }
   @objc private func stopMeeting() { Meetings.stop() }
   @objc private func openHistory() { MainWindow.shared.present(page: "hjem") }
   @objc private func giveFeedback() { MainWindow.shared.giveFeedback() }

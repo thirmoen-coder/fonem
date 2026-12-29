@@ -2,7 +2,6 @@
 "Fonem er oppdatert til {1}" = "Fonem is updated to {1}";
 "Fonem {1} er ute" = "Fonem {1} is out";
 "Fonem {1} er ute." = "Fonem {1} is out.";
-"Du har {1}. Det tar et halvt minutt å oppdatere." = "You have {1}. Updating takes half a minute.";
 "Du har {1}." = "You have {1}.";
 "Oppdater" = "Update";
 "Oppdater …" = "Update…";
@@ -32,3 +31,5 @@
 "Fikk ikke svar fra GitHub. Prøv igjen om litt." = "Got no answer from GitHub. Try again in a moment.";
 "Si fra om nye utgaver" = "Tell me about new versions";
 "Spør GitHub én gang i døgnet. Ingenting om deg blir sendt." = "Asks GitHub once a day. Nothing about you is sent.";
+"Oppdateringen tok for lang tid. Du kan prøve igjen eller fortsette med denne versjonen." = "The update took too long. Try again or keep using this version.";
+"En eldre versjon av Fonem startet. Åpne den oppdaterte appen fra Programmer." = "An older version of Fonem started. Open the updated app from Applications.";

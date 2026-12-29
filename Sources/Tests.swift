@@ -835,6 +835,7 @@ enum Tests {
         case .interrupted: got.append("forstyrret")
         case .handsFree: got.append("handsfri")
         case .esc: got.append("esc")
+        case .startMeeting: got.append("startMeeting")
         case .pasteLast: got.append("limSiste")
         case .copyLast: got.append("kopierSiste")
         case .notepad: got.append("notatblokk")
@@ -853,6 +854,16 @@ enum Tests {
       await MainActor.run {}
       check(name, (got.all + swallow).joined(separator: " "), expected.joined(separator: " "))
     }
+
+    let meeting = ctrl | shift | cmd
+    await keyStroke("start meeting once on hold", [
+      D(kVK_ANSI_M, meeting, expectSwallow: true), D(kVK_ANSI_M, meeting, isRepeat: true, expectSwallow: true),
+      U(kVK_ANSI_M, expectSwallow: true)], ["startMeeting"])
+    await keyStroke("leave other M shortcuts alone", [
+      D(kVK_ANSI_M, cmd), U(kVK_ANSI_M), D(kVK_ANSI_M, ctrl | cmd), U(kVK_ANSI_M),
+      D(kVK_ANSI_M, meeting | opt), U(kVK_ANSI_M)], [])
+    await keyStroke("custom dictation has priority over meeting", choice: .custom, code: kVK_ANSI_M, mod: meeting,
+      [D(kVK_ANSI_M, meeting, expectSwallow: true), U(kVK_ANSI_M, expectSwallow: true)], ["ned", "opp"])
 
     let rightOpt: UInt64 = 0x40, leftOpt: UInt64 = 0x20, rightCmd: UInt64 = 0x10
     await keyStroke("hold fn og slipp", [F(kVK_Function, fn), F(kVK_Function, 0)], ["ned", "opp"])

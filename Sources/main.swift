@@ -329,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// All quit paths (also relaunch and updates) wait for the same recorder
   /// drains. Never block main while speech work is returning to MainActor.
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    Updates.shared.cancelInstall()
     if AppCore.quitting {
       guard !busy else { return .terminateCancel }
       return confirmSaved() ? .terminateNow : .terminateCancel

@@ -226,6 +226,12 @@ struct GeneralTab: View {
           HStack(spacing: 3) { Keycap("⌃"); Keycap("⌘"); Keycap("C") }
           KeyHint(t("Kopier den siste dikteringen."))
         }
+        if !Hotkey.meetingShortcut(m.i).isEmpty {
+          GridRow {
+            HStack(spacing: 3) { Keycap("⌃"); Keycap("⇧"); Keycap("⌘"); Keycap("M") }
+            KeyHint(t("Start møtenotat. Stopp opptaket under Møter eller i menylinja."))
+          }
+        }
         if m.i.notepad {
           GridRow {
             HStack(spacing: 3) { Keycap("⌥"); Keycap("S") }

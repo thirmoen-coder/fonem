@@ -63,7 +63,10 @@ struct RootView: View {
       if !m.missingMicrophone && m.accessibility { updates.finishAccessReview() }
     }
     .sheet(isPresented: $feedback.isPresented) { FeedbackFormView(m: m, s: feedback) }
-    .sheet(isPresented: $updates.isPresented) { UpdateView(u: updates) }
+    .sheet(isPresented: Binding(get: { updates.isPresented }, set: { shown in
+      if !shown { updates.cancelInstall() }
+      updates.isPresented = shown
+    })) { UpdateView(u: updates) }
     .overlay(alignment: .bottom) {
       if !usesGlass, let b = m.notice {
         NoticeView(notice: b)

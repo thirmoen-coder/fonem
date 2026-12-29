@@ -59,6 +59,7 @@ struct GlassPages: View {
           m.activeMeeting == nil ? t("Start møtenotat") : t("Stopp møtenotat"),
           systemImage: m.activeMeeting == nil ? "record.circle" : "stop.circle")
       }.buttonStyle(GlassInkButton(prominent: true)).disabled(m.meetingEnding)
+      .help(m.activeMeeting == nil ? Meetings.startHelp : t("Stopp møtenotat"))
     default: EmptyView()
     }
   }

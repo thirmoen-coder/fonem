@@ -856,6 +856,20 @@ enum Meetings {
     withdraw()
   }
 
+  static var startHelp: String {
+    let shortcut = Hotkey.meetingShortcut(Store.settings.value)
+    return t("Start møtenotat") + (shortcut.isEmpty ? "" : "  " + shortcut)
+  }
+
+  /// A repeated Stream Deck press must never toggle or restart the recording.
+  static func startFromBackground() {
+    guard !MeetingRecorder.shared.isRecording, !MeetingRecorder.shared.finishing else { return }
+    let call = CallWatcher.shared.active
+    if MeetingRecorder.shared.start(app: call?.app ?? "", fromCall: call != nil) {
+      Dictation.shared.showCard(Card(heading: t("Møtenotatet er i gang"), text: t("Stopp det fra menylinja eller under Møter i Fonem."), seconds: 4))
+    }
+  }
+
   /// You stop the note yourself.
   static func stop() {
     if MeetingRecorder.shared.fromCall, let s = CallWatcher.shared.active { answers.add(s) }

@@ -229,6 +229,10 @@ final class Dictation {
     case .esc:
       if phase != .idle { cancel(silent: false) }
 
+    case .startMeeting:
+      guard !Permissions.isScreenLocked else { return }
+      Meetings.startFromBackground()
+
     case .pasteLast:
       pasteLastDictation()
 

@@ -19,6 +19,7 @@ final class Hotkey: @unchecked Sendable {
     case interrupted            // another key was pressed while the hotkey is held
     case handsFree              // space while the hotkey is held
     case esc
+    case startMeeting           // ⌃⇧⌘M (start only)
     case pasteLast              // ⌃⌘V
     case copyLast           // ⌃⌘C
     case notepad            // ⌥ S
@@ -36,6 +37,12 @@ final class Hotkey: @unchecked Sendable {
   static let option: UInt64 = 0x0008_0000
   static let command: UInt64 = 0x0010_0000
   static let fn: UInt64 = 0x0080_0000
+  static let meetingFlags = control | shift | command
+  static let meetingKey = kVK_ANSI_M
+  static func meetingShortcut(_ settings: Settings) -> String {
+    if settings.hotkey == .custom && settings.customKeyCode == meetingKey && settings.customModifiers == meetingFlags { return "" }
+    return "⌃⇧⌘M"
+  }
   static let relevant: UInt64 = shift | control | option | command
   // Low-level bits that tell right from left.
   private static let rightOptionBit: UInt64 = 0x40
@@ -236,6 +243,11 @@ final class Hotkey: @unchecked Sendable {
       }
       if code == Int64(kVK_Escape), sessionActive, mod == 0 {
         if !isRepeat { emit(.esc) }
+        swallowKeyUp.insert(code)
+        return true
+      }
+      if mod == Self.meetingFlags, code == Int64(Self.meetingKey) {
+        if !isRepeat { emit(.startMeeting) }
         swallowKeyUp.insert(code)
         return true
       }

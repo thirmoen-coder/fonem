@@ -46,13 +46,22 @@ struct AppRelease: Equatable {
 final class Updates: ObservableObject {
   static let shared = Updates()
 
-  enum Step: Equatable { case idle, downloading, installing }
+  enum Step: Equatable { case idle, downloading, installing, restarting }
 
   /// The newer version, when there is one.
   @Published private(set) var available: AppRelease?
   @Published private(set) var step: Step = .idle
   @Published private(set) var isChecking = false
+  @Published private(set) var percent: Int?
   @Published var failure = ""
+  private var operation: Task<Void, Never>?
+  private var deadline: Task<Void, Never>?
+  private var attempt: UUID?
+  private let installTimeout: Duration
+
+  init(installTimeout: Duration = .seconds(90)) {
+    self.installTimeout = installTimeout
+  }
   /// What the last “Check Now” said.
   @Published var answer = ""
   @Published var isPresented = false
@@ -73,7 +82,7 @@ final class Updates: ObservableObject {
 
   // MARK: What is remembered between launches
 
-  private enum Key { static let checked = "oppdateringSjekket", found = "oppdateringFunnet", told = "oppdateringVarslet", toldWhen = "oppdateringVarsletNaar", from = "oppdatertFra", lastRun = "sistKjorteVersjon" }
+  private enum Key { static let checked = "oppdateringSjekket", found = "oppdateringFunnet", told = "oppdateringVarslet", toldWhen = "oppdateringVarsletNaar", from = "oppdatertFra", target = "oppdatertTil", lastRun = "sistKjorteVersjon" }
   private var memory: UserDefaults { .standard }
 
   // MARK: When
@@ -84,6 +93,10 @@ final class Updates: ObservableObject {
                                  microphone: Bool, accessibility: Bool) -> Bool {
     guard onboarded, !microphone || !accessibility else { return false }
     return previous.map { AppRelease.isNewer(current, than: $0) } ?? true
+  }
+
+  static func reachedTarget(from old: String, current: String, target: String?) -> Bool {
+    AppRelease.isNewer(current, than: old) && !(target.map { AppRelease.isNewer($0, than: current) } ?? false)
   }
 
   /// Called once when the app has started.
@@ -97,9 +110,15 @@ final class Updates: ObservableObject {
     if !reviewAccess { memory.set(App.version, forKey: Key.lastRun) }
     if let found = memory.string(forKey: Key.found), let r = AppRelease(tag: found), AppRelease.isNewer(r.version, than: App.version) { available = r }
     if let old = memory.string(forKey: Key.from) {
+      let target = memory.string(forKey: Key.target)
       memory.removeObject(forKey: Key.from)
-      if AppRelease.isNewer(App.version, than: old) {
+      memory.removeObject(forKey: Key.target)
+      if Self.reachedTarget(from: old, current: App.version, target: target) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { AppModel.shared.si(t("Fonem er oppdatert til \(App.version)")) }
+      } else {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+          AppModel.shared.si(t("En eldre versjon av Fonem startet. Åpne den oppdaterte appen fra Programmer."), failure: true)
+        }
       }
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 20) { self.tick() }
@@ -145,7 +164,9 @@ final class Updates: ObservableObject {
 
   static func latest() async -> AppRelease? {
     if isTest && testAddress == nil { return nil }
-    let session = URLSession(configuration: .ephemeral)
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForResource = 20
+    let session = URLSession(configuration: config)
     defer { session.finishTasksAndInvalidate() }
     func request(_ address: String) -> URLRequest? {
       guard let url = URL(string: address) else { return nil }
@@ -191,35 +212,76 @@ final class Updates: ObservableObject {
   }
 
   static func card(_ r: AppRelease) -> Card {
-    Card(kind: .update, heading: t("Fonem \(r.version) er ute"), text: t("Du har \(App.version). Det tar et halvt minutt å oppdatere."), button: t("Oppdater"), handling: "oppdater", seconds: 25)
+    Card(kind: .update, heading: t("Fonem \(r.version) er ute"), text: t("Du har \(App.version)."), button: t("Oppdater"), handling: "oppdater", seconds: 25)
   }
 
   // MARK: Installing
 
   enum Failure: Error { case download, damaged, place, system, busy }
 
-  func install() {
+  @MainActor private static var busy: Bool {
+    if #available(macOS 26, *), GlassState.shared.working || AppModel.shared.busy != nil { return true }
+    return AppCore.quitting || Dictation.shared.hasWork || MeetingRecorder.shared.isRecording
+      || MeetingRecorder.shared.finishing || Meetings.summarizingID != nil
+  }
+
+  @MainActor func cancelInstall() {
+    guard step == .downloading || step == .installing else { return }
+    operation?.cancel()
+    clearAttempt()
+  }
+
+  @MainActor private func clearAttempt() {
+    deadline?.cancel()
+    deadline = nil
+    attempt = nil
+    operation = nil
+    percent = nil
+    step = .idle
+  }
+
+  @MainActor func install() {
     guard step == .idle else { return }
     failure = ""
-    guard Dictation.shared.phase == .idle, !MeetingRecorder.shared.isRecording, !MeetingRecorder.shared.finishing else {
-      failure = Self.explain(.busy)
-      return
-    }
+    guard !Self.busy else { failure = Self.explain(.busy); return }
+    let id = UUID()
+    let requested = available?.version
+    attempt = id
     step = .downloading
-    Task {
+    // A request timeout alone resets every time another byte arrives.
+    deadline = Task {
+      try? await Task.sleep(for: self.installTimeout)
+      guard !Task.isCancelled, attempt == id, step != .restarting else { return }
+      cancelInstall()
+      failure = t("Oppdateringen tok for lang tid. Du kan prøve igjen eller fortsette med denne versjonen.")
+    }
+    operation = Task { [self] in
       do {
-        _ = try await Self.replace(Bundle.main.bundleURL) { s in await MainActor.run { self.step = s } }
-        await MainActor.run {
-          if !Self.isTest { self.memory.set(App.version, forKey: Key.from) }
-          // A changed signature alone doesn't tell us which permissions macOS retained.
-          // Check on the next launch. Only reset access when the user asks for a repair.
-          AppCore.relaunch()
+        _ = try await Self.replace(Bundle.main.bundleURL, minimum: requested, progress: { [weak self] value in
+          Task { @MainActor in
+            guard let self, self.attempt == id, self.step == .downloading else { return }
+            self.percent = value
+          }
+        }, beforeSwap: {
+          guard self.attempt == id, !Task.isCancelled else { throw CancellationError() }
+          guard !Self.busy else { throw Failure.busy }
+        }, didSwap: { version in
+          if !Self.isTest {
+            self.memory.set(App.version, forKey: Key.from)
+            self.memory.set(version, forKey: Key.target)
+          }
+          self.step = .restarting
+          self.isPresented = false
+        }) { phase in
+          await MainActor.run { if self.attempt == id { self.step = phase } }
         }
+        guard attempt == id else { return }
+        clearAttempt()
+        AppCore.relaunch()
       } catch {
-        await MainActor.run {
-          self.step = .idle
-          self.failure = Self.explain(error as? Failure ?? .download)
-        }
+        guard attempt == id else { return }
+        clearAttempt()
+        failure = Self.explain(error as? Failure ?? .download)
       }
     }
   }
@@ -236,7 +298,9 @@ final class Updates: ObservableObject {
 
   /// Downloads the latest version, checks it and puts it where `app` is. True when macOS will see the new one
   /// as the same app, so it keeps the access it has been given.
-  static func replace(_ app: URL, step: @escaping (Step) async -> Void) async throws -> Bool {
+  static func replace(_ app: URL, minimum: String? = nil, progress: @escaping @Sendable (Int) -> Void = { _ in },
+                      beforeSwap: @escaping @MainActor () throws -> Void = {},
+                      didSwap: @escaping @MainActor (String) -> Void = { _ in }, step: @escaping (Step) async -> Void) async throws -> Bool {
     let files = FileManager.default
     let folder = app.deletingLastPathComponent()
     guard app.pathExtension == "app", files.isWritableFile(atPath: folder.path), files.isWritableFile(atPath: app.path),
@@ -250,57 +314,53 @@ final class Updates: ObservableObject {
     // The checksum comes straight from GitHub, so the file is the one that was published there no matter which way it came.
     let github = "https://github.com/\(repo)/releases/latest/download"
     let zip = temp.appendingPathComponent("Fonem.zip")
-    let sums = try await fetch((testAddress ?? github) + "/Fonem.zip.sha256")
+    let sums = temp.appendingPathComponent("Fonem.zip.sha256")
+    try await fetch((testAddress ?? github) + "/Fonem.zip.sha256", to: sums)
     guard let expected = String(data: try Data(contentsOf: sums), encoding: .utf8)?.split(whereSeparator: \.isWhitespace).first.map(String.init), expected.count == 64
     else { throw Failure.damaged }
-    var file: URL
+    try Task.checkCancellation()
     if let testAddress {
-      file = try await fetch(testAddress + "/Fonem.zip")
+      try await fetch(testAddress + "/Fonem.zip", to: zip, progress: progress)
     } else {
       // By way of fonem.app, which counts updates. If it is down, straight from GitHub.
-      do { file = try await fetch("https://fonem.app/download/app", agent: installerAgent) } catch { file = try await fetch(github + "/Fonem.zip") }
+      do { try await fetch("https://fonem.app/download/app", to: zip, agent: installerAgent, progress: progress) }
+      catch {
+        try Task.checkCancellation()
+        try await fetch(github + "/Fonem.zip", to: zip, progress: progress)
+      }
     }
-    try files.moveItem(at: file, to: zip)
+    try Task.checkCancellation()
     await step(.installing)
     let sum = SHA256.hash(data: try Data(contentsOf: zip, options: .mappedIfSafe)).map { String(format: "%02x", $0) }.joined()
     guard sum == expected.lowercased() else { throw Failure.damaged }
 
     let out = temp.appendingPathComponent("ut", isDirectory: true)
     let new = out.appendingPathComponent("Fonem.app", isDirectory: true)
-    guard run("/usr/bin/ditto", ["-x", "-k", zip.path, out.path]).ok, run("/usr/bin/codesign", ["--verify", "--deep", "--strict", new.path]).ok else { throw Failure.damaged }
+    guard try await run("/usr/bin/ditto", ["-x", "-k", zip.path, out.path]), try await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", new.path]) else { throw Failure.damaged }
     guard let info = NSDictionary(contentsOf: new.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
       info["CFBundleIdentifier"] as? String == App.bundleID, let version = info["CFBundleShortVersionString"] as? String,
-      AppRelease.isNewer(version, than: App.version)
+      reachedTarget(from: App.version, current: version, target: minimum)
     else { throw Failure.damaged }
     if let least = info["LSMinimumSystemVersion"] as? String, AppRelease.isNewer(least, than: Feedback.macOS) { throw Failure.system }
+    try Task.checkCancellation()
     let keepsAccess = isSameApp(new)
 
-    // Beside the old one first, so the swap itself is two renames on the same disk.
+    // Stage on the destination volume. One atomic exchange leaves a launchable
+    // bundle at the original path even if the process exits during the swap.
+    try Task.checkCancellation()
     let stage = folder.appendingPathComponent(".fonem-oppdatering-\(UUID().uuidString)", isDirectory: true)
     let staged = stage.appendingPathComponent("Fonem.app", isDirectory: true)
-    let old = stage.appendingPathComponent("gammel", isDirectory: true)
-    var installed = false
-    defer {
-      if installed || !files.fileExists(atPath: old.path) {
-        try? files.removeItem(at: stage)
-      } else {
-        log("Restore failed. The previous app is at \(old.path)")
-      }
-    }
-    do {
-      try files.createDirectory(at: stage, withIntermediateDirectories: true)
-      guard run("/usr/bin/ditto", [new.path, staged.path]).ok, run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path]).ok else { throw Failure.place }
-      try files.moveItem(at: app, to: old)
-      do {
-        try files.moveItem(at: staged, to: app)
-        installed = true
-      } catch {
-        try files.moveItem(at: old, to: app)
-        throw error
-      }
-    } catch {
-      log("The update could not be put in place: \(error.localizedDescription)")
-      throw Failure.place
+    do { try files.createDirectory(at: stage, withIntermediateDirectories: false) }
+    catch { throw Failure.place }
+    defer { try? files.removeItem(at: stage) }
+    guard try await run("/usr/bin/ditto", [new.path, staged.path]),
+      try await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path]) else { throw Failure.place }
+    // Serialize the last cancellation check and exchange with Cancel and Quit.
+    try await MainActor.run {
+      try Task.checkCancellation()
+      try beforeSwap()
+      guard renamex_np(staged.path, app.path, UInt32(RENAME_SWAP)) == 0 else { throw Failure.place }
+      didSwap(version)
     }
     return keepsAccess
   }
@@ -336,29 +396,90 @@ final class Updates: ObservableObject {
     return "FonemInstaller/2 (\(skip ? "uncounted" : "update"))"
   }
 
-  private static func fetch(_ address: String, agent: String = "Fonem/\(App.version)") async throws -> URL {
+  private static func fetch(_ address: String, to file: URL, agent: String = "Fonem/\(App.version)", progress: (@Sendable (Int) -> Void)? = nil) async throws {
     guard let url = URL(string: address) else { throw Failure.download }
-    var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+    var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
     r.setValue(agent, forHTTPHeaderField: "User-Agent")
-    let session = URLSession(configuration: .ephemeral)
-    defer { session.finishTasksAndInvalidate() }
-    do {
-      let (file, response) = try await session.download(for: r)
-      guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.download }
-      return file
-    } catch { throw Failure.download }
+    try Task.checkCancellation()
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForResource = progress == nil ? 15 : 60
+    let transfer = DownloadProgress(file: file, report: progress)
+    try await transfer.download(r, config: config)
   }
 
-  private static func run(_ tool: String, _ arguments: [String]) -> (ok: Bool, text: String) {
-    let p = Process(), pipe = Pipe()
+  // Each transfer has its own serial delegate queue. Install the continuation
+  // before allowing even an early cancellation callback to run.
+  private final class DownloadProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    let file: URL
+    let report: (@Sendable (Int) -> Void)?
+    private var last = -1
+    private var saved = false
+    private var completion: CheckedContinuation<Void, Error>?
+
+    init(file: URL, report: (@Sendable (Int) -> Void)?) {
+      self.file = file
+      self.report = report
+    }
+
+    func download(_ request: URLRequest, config: URLSessionConfiguration) async throws {
+      let queue = OperationQueue()
+      queue.maxConcurrentOperationCount = 1
+      queue.isSuspended = true
+      let session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
+      defer { session.finishTasksAndInvalidate() }
+      let task = session.downloadTask(with: request)
+      try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+          completion = continuation
+          task.resume()
+          queue.isSuspended = false
+        }
+      } onCancel: { task.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+      guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200 else { return }
+      do {
+        try FileManager.default.moveItem(at: location, to: file)
+        saved = true
+      } catch { saved = false }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+      if saved && error == nil { completion?.resume() }
+      else { completion?.resume(throwing: Failure.download) }
+      completion = nil
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytes: Int64,
+                    totalBytesWritten written: Int64, totalBytesExpectedToWrite total: Int64) {
+      guard let report, total > 0 else { return }
+      let value = min(100, Int(100 * Double(written) / Double(total)))
+      if last != value { last = value; report(value) }
+    }
+  }
+
+  private static func run(_ tool: String, _ arguments: [String]) async throws -> Bool {
+    try Task.checkCancellation()
+    let p = Process()
     p.executableURL = URL(fileURLWithPath: tool)
     p.arguments = arguments
-    p.standardOutput = pipe
-    p.standardError = pipe
-    do { try p.run() } catch { return (false, "") }
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
-    return (p.terminationStatus == 0, String(data: data, encoding: .utf8) ?? "")
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return false }
+    let limit = ContinuousClock.now + .seconds(25)
+    while p.isRunning {
+      if Task.isCancelled || ContinuousClock.now >= limit {
+        p.terminate()
+        // Sleep outside the cancelled task so the child gets time to exit.
+        await Task.detached { try? await Task.sleep(for: .milliseconds(300)) }.value
+        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        try Task.checkCancellation()
+        return false
+      }
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    return p.terminationStatus == 0
   }
 
   /// Only for pictures during development.
@@ -440,6 +561,19 @@ private extension View {
   }
 }
 
+/// AppKit silently refuses to quit while a sheet is open, also while it slides away.
+/// The update must be able to restart Fonem, and the user must always be able to quit.
+private struct QuitWhileOpen: NSViewRepresentable {
+  final class Probe: NSView {
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      window?.preventsApplicationTerminationWhenModal = false
+    }
+  }
+  func makeNSView(context: Context) -> Probe { Probe() }
+  func updateNSView(_ view: Probe, context: Context) {}
+}
+
 struct UpdateView: View {
   @ObservedObject var u: Updates
 
@@ -495,29 +629,41 @@ struct UpdateView: View {
               .controlSize(.large)
           }
         } else {
-          ProgressView().controlSize(.small)
-          Text(u.step == .downloading ? t("Laster ned …") : t("Installerer …"))
-            .font(.system(size: 13))
-            .foregroundStyle(Look.secondary)
+          if u.step == .downloading, let percent = u.percent {
+            ProgressView(value: Double(percent), total: 100).frame(width: 84)
+            Text("\(percent)%").monospacedDigit()
+          } else {
+            ProgressView().controlSize(.small)
+            Text(u.step == .downloading ? t("Laster ned …") : t("Installerer …"))
+              .font(.system(size: 13))
+              .foregroundStyle(Look.secondary)
+          }
         }
         Spacer()
-        Button(t("Senere")) { u.isPresented = false }
-          .keyboardShortcut(.cancelAction)
-          .capsuleButton()
-          .controlSize(.large)
-          .disabled(u.step != .idle)
-        Button(t("Oppdater nå")) { u.install() }
-          .keyboardShortcut(.defaultAction)
-          .capsuleButton(prominent: true)
-          .controlSize(.large)
-          .disabled(u.step != .idle)
+        if u.step != .idle {
+          Button(t("Avbryt")) { u.cancelInstall(); u.isPresented = false }
+            .keyboardShortcut(.cancelAction)
+            .capsuleButton()
+            .controlSize(.large)
+            .disabled(u.step == .restarting)
+        } else {
+          Button(t("Senere")) { u.isPresented = false }
+            .keyboardShortcut(.cancelAction)
+            .capsuleButton()
+            .controlSize(.large)
+          Button(u.failure.isEmpty ? t("Oppdater nå") : t("Prøv igjen")) { u.install() }
+            .keyboardShortcut(.defaultAction)
+            .capsuleButton(prominent: true)
+            .controlSize(.large)
+        }
       }
       .padding(.top, 2)
     }
     .padding(24)
     .frame(width: 470)
     .sheetLook()
-    .interactiveDismissDisabled(u.step != .idle)
+    .interactiveDismissDisabled(u.step == .restarting)
+    .background(QuitWhileOpen())
     .onAppear { u.failure = "" }
   }
 }

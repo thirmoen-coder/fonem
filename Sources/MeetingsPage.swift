@@ -83,7 +83,7 @@ struct MeetingsPage: View {
       ToolbarItem(placement: .primaryAction) {
         if m.activeMeeting == nil {
           Button { m.startMeeting() } label: { Label(t("Start møtenotat"), systemImage: "record.circle") }
-            .help(t("Start møtenotat"))
+            .help(Meetings.startHelp)
         } else {
           Button { m.stopMeeting() } label: { Label(t("Stopp møtenotat"), systemImage: "stop.circle") }
             .help(t("Stopp møtenotat"))
